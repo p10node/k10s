@@ -153,10 +153,13 @@ keys win unless the plugin sets `override: true`; see [plugins.md](plugins.md).
 
 ## Shell
 
-| Key       | Action                                              |
-|-----------|-----------------------------------------------------|
-| every key | goes to the pod — the shell owns the keyboard       |
-| `ctrl+]`  | detach and return to the table                      |
+| Key                       | Action                                                        |
+|---------------------------|---------------------------------------------------------------|
+| every other key           | goes to the pod (and snaps back to live if scrolled)          |
+| `shift+up` / `shift+down` | scroll back / forward one line in the 2000-line scrollback    |
+| `shift+home` / `shift+end`| jump to the top of scrollback / back to live                  |
+| mouse wheel               | scroll local history, or forward to mouse / alt-screen apps   |
+| `ctrl+]`                  | detach and return to the table                                |
 
 The shell renders inside the main panel, so the rest of k10s stays visible.
 
