@@ -276,7 +276,9 @@ Neither pane keeps a search box on screen permanently:
 Header shows the current target (`po/name`). The pane lists **only actions
 that apply to the selected kind** — no dimmed rows. Risky actions (Drain,
 Delete) sit below a rule and are drawn in the error color. With no cluster
-it lists nothing at all — see [No cluster](#no-cluster).
+it lists nothing at all — see [No cluster](#no-cluster). While the
+[log viewer](#log-viewer) is open, its own keys come first: `↑` pause, or
+`end` follow once paused, and `esc` close logs.
 
 Notable behavior:
 
@@ -353,7 +355,8 @@ The pickers share a **Save** button reachable with `tab`.
 `shift+tab` walks it backwards. The prompt can also be entered with `/`, `:`
 or a click, and left with esc. `left` in the main pane goes straight to the
 resource list and `right` or `enter` there comes back (not while zoomed: the
-list is off screen).
+list is off screen). Held down, `left` stops at the list rather than folding
+the group it lands on.
 
 The **Actions pane is not in the cycle** — every action already has a hotkey
 and a clickable row, so a tab stop there would be a keystroke that leads

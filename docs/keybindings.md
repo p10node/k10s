@@ -64,7 +64,8 @@ a hotkey and a clickable row, so a tab stop there would lead nowhere.
 
 `left` in the main pane goes straight to the resource list, and `right` or
 `enter` there comes back. While the main pane is zoomed, `left` stays put:
-the list is off screen.
+the list is off screen. Held down, `left` stops at the list: its repeats do
+not fold the group there, a fresh press a moment later does.
 
 Clicking a resource row or an action acts on it without moving focus. The
 Resources pane scrolls with the wheel **without changing what is selected**
@@ -188,7 +189,10 @@ reference in [commands.md](commands.md), and `:aliases` prints it in-app.
 | `esc`          | close                                                    |
 
 Newest is line `1` at the bottom, numbers count upward, long lines wrap, and
-level tokens are coloured.
+level tokens are coloured. While logs are open, the Actions pane lists
+`↑` pause (or `end` follow once paused) and `esc` close logs above the usual
+actions; clicking one does the same as its key, except that pause stops in
+place instead of scrolling a line.
 
 ## Overlays
 

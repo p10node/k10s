@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -161,6 +162,151 @@ func TestLeftWhileZoomedStaysInTheMainPane(t *testing.T) {
 	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
 	if m.focus != focusMain {
 		t.Errorf("left while zoomed landed on %v, want focusMain", m.focus)
+	}
+}
+
+// stepClock gives m a clock that moves only when the test moves it, and
+// returns the function that moves it, so the held-left windows are stepped
+// through exactly instead of racing the real clock.
+func stepClock(m *Model) func(time.Duration) {
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return at }
+	return func(d time.Duration) { at = at.Add(d) }
+}
+
+// openGroup returns the group of the kind under the cursor and fails the test
+// if that group starts folded: a check that left folded it would then pass
+// without left doing anything.
+func openGroup(t *testing.T, m *Model) string {
+	t.Helper()
+	g := m.curKind().Group
+	if m.collapsed[g] {
+		t.Fatalf("%s starts folded; the test needs an open group", g)
+	}
+	return g
+}
+
+// A terminal sends a held key's repeats as fresh presses. The first left takes
+// focus to the resource list; its repeats must not go on to fold the group
+// there, a fold that is saved and outlives the session.
+func TestHeldLeftStopsAtTheResourceList(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusMain
+	g := openGroup(t, m)
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	// The first repeat comes after the keyboard's repeat delay and the rest at
+	// its repeat rate, each just inside its window: a long press lasts as long
+	// as it keeps repeating, not one window in all.
+	step(heldKeyWindow - time.Millisecond)
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	for i := 0; i < 10; i++ {
+		step(heldRepeatWindow - time.Millisecond)
+		m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	}
+	if m.focus != focusList {
+		t.Fatalf("held left landed on %v, want focusList", m.focus)
+	}
+	if m.collapsed[g] {
+		t.Errorf("held left folded %s", g)
+	}
+}
+
+// Tapping left is not holding it. The second tap, inside heldKeyWindow, cannot
+// be told from a first repeat, but the third comes too late for a repeat and
+// folds: taps must not keep restarting the wait for as long as they come.
+func TestTappedLeftFoldsByTheThirdTap(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusMain
+	g := openGroup(t, m)
+
+	const tap = 300 * time.Millisecond // deliberate taps, a third of a second apart
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	for i := 0; i < 2; i++ {
+		step(tap)
+		m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	}
+	if !m.collapsed[g] {
+		t.Errorf("three taps of left %v apart did not fold %s", tap, g)
+	}
+}
+
+// Once the key is let go, the next left is a fresh press and folds as before:
+// with no repeat yet, one that comes a full heldKeyWindow after the first.
+func TestLeftFoldsAgainAfterAPause(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusMain
+	g := openGroup(t, m)
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	step(heldKeyWindow)
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if !m.collapsed[g] {
+		t.Errorf("left %v after the first did not fold %s", heldKeyWindow, g)
+	}
+}
+
+// Any other key in between means left was let go, so the next left folds at
+// once. The clock stands still, so only that reset can let it through.
+func TestAnotherKeyEndsAHeldLeft(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	stepClock(m)
+	m.focus = focusMain
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	g := openGroup(t, m)
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if !m.collapsed[g] {
+		t.Errorf("left after down did not fold %s", g)
+	}
+}
+
+// A click comes between key presses too: left from the main pane, a click on a
+// kind in another group, then left at once folds that group.
+func TestClickEndsAHeldLeft(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	stepClock(m)
+	m.focus = focusMain
+	first := m.curKind().Group
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	clickKind(t, m, "services")
+	if m.focus != focusList {
+		t.Fatalf("after the click focus is %v, want focusList", m.focus)
+	}
+	g := openGroup(t, m)
+	if g == first {
+		t.Fatalf("services is in %s too; the test needs another group", g)
+	}
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if !m.collapsed[g] {
+		t.Errorf("left after a click did not fold %s", g)
+	}
+}
+
+// With the resource list already focused no key is being held from the main
+// pane, so left folds at once.
+func TestLeftInTheResourceListFoldsAtOnce(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	m.focus = focusList
+	g := openGroup(t, m)
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if !m.collapsed[g] {
+		t.Errorf("left in the resource list did not fold %s", g)
+	}
+	if !m.leftHeldAt.IsZero() || m.leftRepeating {
+		t.Errorf("left in the resource list started a held left (at %v, repeating %v)", m.leftHeldAt, m.leftRepeating)
 	}
 }
 
