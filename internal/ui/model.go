@@ -554,12 +554,16 @@ func (m *Model) toggleGroup(group string) {
 }
 
 // setZoomed shows or hides the side panes and remembers the choice, so the
-// layout comes back the same way after a restart.
+// layout comes back the same way after a restart. Zooming from the resource
+// list hands the keyboard to the main pane, the only one left on screen.
 func (m *Model) setZoomed(on bool) {
 	if m.zoomed == on {
 		return
 	}
 	m.zoomed = on
+	if on && m.focus == focusList {
+		m.focus = focusMain
+	}
 	_ = m.saveConfig()
 }
 
@@ -1932,9 +1936,13 @@ func (m *Model) openSelected() tea.Cmd {
 }
 
 // focusNext moves one step around the tab cycle, focusing or blurring the
-// prompt's text input as needed.
+// prompt's text input as needed. Zoomed, the resource list is off screen, so
+// the cycle steps over it.
 func (m *Model) focusNext(dir int) tea.Cmd {
 	next := nextFocus(m.focus, dir)
+	if next == focusList && m.zoomed {
+		next = nextFocus(next, dir)
+	}
 	if next == focusPrompt {
 		return m.openPrompt("")
 	}

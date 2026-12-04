@@ -39,3 +39,35 @@ func TestZoomPersists(t *testing.T) {
 		t.Error("restoring the panes did not clear the saved zoom")
 	}
 }
+
+// Zoomed, tab and shift+tab step over the off-screen resource list.
+func TestTabWhileZoomedSkipsTheResourceList(t *testing.T) {
+	for _, k := range []string{"tab", "shift+tab"} {
+		t.Run(k, func(t *testing.T) {
+			m := newTestModel(t, mock.New(""))
+			dismissOnboarding(m)
+			m.focus = focusMain
+			m.setZoomed(true)
+
+			for i, w := range []focusPane{focusPrompt, focusMain, focusPrompt} {
+				m.handleKey(key(k))
+				if m.focus != w {
+					t.Fatalf("%s #%d while zoomed landed on %v, want %v", k, i+1, m.focus, w)
+				}
+			}
+		})
+	}
+}
+
+// Zooming from the resource list leaves the keyboard on the main pane, not on
+// a list nobody can see.
+func TestZoomFromTheResourceListFocusesTheMainPane(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	m.focus = focusList
+
+	m.handleKey(key("ctrl+z"))
+	if !m.zoomed || m.focus != focusMain {
+		t.Errorf("after ctrl+z in the list: zoomed %v, focus %v; want zoomed on focusMain", m.zoomed, m.focus)
+	}
+}

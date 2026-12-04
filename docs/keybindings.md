@@ -60,7 +60,10 @@ Ctrl, Alt and Shift. In iTerm2, WezTerm or Ghostty you can map Cmd+K to
 
 `tab` cycles **Resources → Main → command box**, and `shift+tab` goes the
 other way. The **Actions pane is not in the cycle**: every action already has
-a hotkey and a clickable row, so a tab stop there would lead nowhere.
+a hotkey and a clickable row, so a tab stop there would lead nowhere. While
+the main pane is zoomed, `tab` and `shift+tab` step over the resource list
+too, since it is off screen, and zooming from the list moves focus to the
+main pane.
 
 `left` in the main pane goes straight to the resource list, and `right` or
 `enter` there comes back. While the main pane is zoomed, `left` stays put:
