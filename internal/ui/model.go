@@ -15,14 +15,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	zone "github.com/lrstanley/bubblezone"
 
-	"github.com/hinshun/vt10x"
-
 	"github.com/p10node/k10s/internal/ai"
 	"github.com/p10node/k10s/internal/config"
 	"github.com/p10node/k10s/internal/domain"
 	"github.com/p10node/k10s/internal/plugin"
 	"github.com/p10node/k10s/internal/theme"
 	"github.com/p10node/k10s/internal/update"
+	"github.com/p10node/k10s/internal/vt"
 )
 
 type focusPane int
@@ -206,10 +205,11 @@ type Model struct {
 
 	// An interactive shell rendered inside the main panel: the live exec
 	// stream plus the terminal emulator its output is fed into.
-	shellSess domain.ShellSession
-	shellTerm vt10x.Terminal
-	shellGen  int
-	shellName string
+	shellSess   domain.ShellSession
+	shellTerm   vt.Terminal
+	shellGen    int
+	shellName   string
+	shellScroll int
 
 	// busy marks an action whose result hasn't arrived yet, so the main
 	// panel can say so instead of looking like nothing happened.
@@ -1092,7 +1092,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.closeShell("")
 		m.shellGen++
 		m.shellSess = msg.sess
-		m.shellTerm = vt10x.New(vt10x.WithSize(msg.cols, msg.rows))
+		m.shellTerm = vt.New(vt.WithSize(msg.cols, msg.rows))
 		m.shellName = msg.name
 		m.mode = modeShell
 		m.focus = focusMain
@@ -1110,7 +1110,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.closeShell("shell session ended")
 			return m, nil
 		}
+		before := m.shellTerm.HistoryTotal()
 		_, _ = m.shellTerm.Write(msg.data)
+		if m.shellScroll > 0 {
+			pushed := int(m.shellTerm.HistoryTotal() - before)
+			m.shellScroll = clamp(m.shellScroll+pushed, 0, m.shellTerm.HistoryLen())
+		}
 		return m, waitShellOut(m.shellGen, m.shellSess.Output())
 
 	case logOlderMsg:
@@ -1781,6 +1786,10 @@ func (m *Model) scrollPaneAt(x, y, delta int) {
 
 	switch pane {
 	case focusMain:
+		if m.mode == modeShell {
+			m.scrollShellAt(x, y, delta)
+			return
+		}
 		m.scrollMain(delta)
 	case focusList:
 		// The Resources pane scrolls, but scrolling is only looking: the

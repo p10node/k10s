@@ -1,13 +1,14 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/hinshun/vt10x"
 
 	"github.com/p10node/k10s/internal/theme"
+	"github.com/p10node/k10s/internal/vt"
 )
 
 // An interactive shell rendered inside the main panel.
@@ -73,22 +74,109 @@ func waitShellOut(gen int, ch <-chan []byte) tea.Cmd {
 }
 
 // handleShellKey forwards a keystroke to the running shell. Everything goes
-// through except the detach key — inside a shell, the shell owns the
-// keyboard.
+// through except the detach key and the local scrollback keys — inside a
+// shell, the shell owns the keyboard.
 func (m *Model) handleShellKey(msg tea.KeyMsg) tea.Cmd {
-	if msg.String() == detachKey {
+	switch msg.String() {
+	case detachKey:
 		m.closeShell("detached — the session was ended")
+		return nil
+	case "shift+up":
+		m.scrollShellBy(1)
+		return nil
+	case "shift+down":
+		m.scrollShellBy(-1)
+		return nil
+	case "shift+home":
+		if m.shellTerm != nil && m.shellTerm.Mode()&vt.ModeAltScreen == 0 {
+			m.shellScroll = m.shellTerm.HistoryLen()
+		}
+		return nil
+	case "shift+end":
+		m.shellScroll = 0
 		return nil
 	}
 	if m.shellSess == nil {
 		return nil
 	}
 	if b := keyBytes(msg); len(b) > 0 {
+		m.shellScroll = 0
 		if _, err := m.shellSess.Write(b); err != nil {
 			m.closeShell("shell input: " + err.Error())
 		}
 	}
 	return nil
+}
+
+// scrollShellBy moves the local scrollback offset by lines (positive = older,
+// negative = newer toward live). No-op on the alternate screen.
+func (m *Model) scrollShellBy(lines int) {
+	if m.shellTerm == nil || m.shellTerm.Mode()&vt.ModeAltScreen != 0 {
+		return
+	}
+	m.shellScroll = clamp(m.shellScroll+lines, 0, m.shellTerm.HistoryLen())
+}
+
+// scrollShellAt handles a mouse wheel tick over the shell pane. Programs that
+// enabled mouse reporting receive SGR/X10 wheel events with pane-relative
+// coordinates; alternate-screen programs without mouse mode receive three
+// arrow keys (xterm alternate-scroll); otherwise the local scrollback moves.
+func (m *Model) scrollShellAt(x, y, delta int) {
+	if m.shellTerm == nil || delta == 0 {
+		return
+	}
+	mode := m.shellTerm.Mode()
+	alt := mode&vt.ModeAltScreen != 0
+	mouse := mode&vt.ModeMouseMask != 0
+
+	if mouse {
+		if m.shellSess == nil {
+			return
+		}
+		l := m.layout()
+		cols, rows := m.shellTerm.Size()
+		col := clamp(x-l.leftW, 1, cols)
+		row := clamp(y-l.midY, 1, rows)
+		btn := 64
+		if delta > 0 {
+			btn = 65
+		}
+		var b []byte
+		if mode&vt.ModeMouseSgr != 0 {
+			b = []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", btn, col, row))
+		} else {
+			cx := min(col, 223)
+			cy := min(row, 223)
+			b = []byte{0x1b, '[', 'M', byte(32 + btn), byte(32 + cx), byte(32 + cy)}
+		}
+		if _, err := m.shellSess.Write(b); err != nil {
+			m.closeShell("shell input: " + err.Error())
+		}
+		return
+	}
+
+	if alt {
+		if m.shellSess == nil {
+			return
+		}
+		var seq string
+		switch {
+		case delta < 0 && mode&vt.ModeAppCursor != 0:
+			seq = "\x1bOA"
+		case delta < 0:
+			seq = "\x1b[A"
+		case mode&vt.ModeAppCursor != 0:
+			seq = "\x1bOB"
+		default:
+			seq = "\x1b[B"
+		}
+		if _, err := m.shellSess.Write([]byte(seq + seq + seq)); err != nil {
+			m.closeShell("shell input: " + err.Error())
+		}
+		return
+	}
+
+	m.scrollShellBy(-delta)
 }
 
 // keyBytes turns a bubbletea key event into the bytes a terminal would have
@@ -150,6 +238,7 @@ func (m *Model) closeShell(toast string) {
 		m.shellSess = nil
 	}
 	m.shellTerm = nil
+	m.shellScroll = 0
 	m.shellGen++
 	m.mode = modeTable
 	if toast != "" {
@@ -164,31 +253,31 @@ func (m *Model) closeShell(toast string) {
 // the UI; the 16 ANSI colours map onto theme colours where there is an
 // obvious counterpart, and 256-colour indices fall back to the theme's
 // foreground rather than guessing.
-func vtColor(th theme.Theme, c vt10x.Color, isBG bool) lipgloss.Color {
+func vtColor(th theme.Theme, c vt.Color, isBG bool) lipgloss.Color {
 	switch c {
-	case vt10x.DefaultBG:
+	case vt.DefaultBG:
 		return th.Bg
-	case vt10x.DefaultFG, vt10x.DefaultCursor:
+	case vt.DefaultFG, vt.DefaultCursor:
 		return th.Fg
 	}
 	switch c {
-	case vt10x.Black:
+	case vt.Black:
 		return th.Bg
-	case vt10x.Red, vt10x.LightRed:
+	case vt.Red, vt.LightRed:
 		return th.Err
-	case vt10x.Green, vt10x.LightGreen:
+	case vt.Green, vt.LightGreen:
 		return th.Ok
-	case vt10x.Yellow, vt10x.LightYellow:
+	case vt.Yellow, vt.LightYellow:
 		return th.Warn
-	case vt10x.Blue, vt10x.LightBlue:
+	case vt.Blue, vt.LightBlue:
 		return th.Accent
-	case vt10x.Magenta, vt10x.LightMagenta:
+	case vt.Magenta, vt.LightMagenta:
 		return th.Accent2
-	case vt10x.Cyan, vt10x.LightCyan:
+	case vt.Cyan, vt.LightCyan:
 		return th.Accent2
-	case vt10x.LightGrey, vt10x.DarkGrey:
+	case vt.LightGrey, vt.DarkGrey:
 		return th.Subtle
-	case vt10x.White:
+	case vt.White:
 		return th.Fg
 	}
 	if isBG {
@@ -197,7 +286,8 @@ func vtColor(th theme.Theme, c vt10x.Color, isBG bool) lipgloss.Color {
 	return th.Fg
 }
 
-// shellBody renders the emulator's screen into panel lines.
+// shellBody renders the emulator's screen (or scrolled-back history + screen)
+// into panel lines.
 func (m *Model) shellBody(inner, rows int) []string {
 	th := m.th()
 	if m.shellTerm == nil {
@@ -207,13 +297,26 @@ func (m *Model) shellBody(inner, rows int) []string {
 	viewRows := maxi(1, rows-1)
 	cols, trows := m.shellTerm.Size()
 	cur := m.shellTerm.Cursor()
-	showCur := m.shellTerm.CursorVisible()
+	alt := m.shellTerm.Mode()&vt.ModeAltScreen != 0
+	histLen := 0
+	scroll := 0
+	if !alt {
+		histLen = m.shellTerm.HistoryLen()
+		scroll = clamp(m.shellScroll, 0, histLen)
+	}
+	showCur := scroll == 0 && m.shellTerm.CursorVisible()
 
 	out := make([]string, 0, rows)
 	for y := 0; y < trows && len(out) < viewRows; y++ {
+		v := histLen - scroll + y
 		var b strings.Builder
 		for x := 0; x < cols && x < inner; x++ {
-			g := m.shellTerm.Cell(x, y)
+			var g vt.Glyph
+			if v < histLen {
+				g = m.shellTerm.HistoryCell(v, x)
+			} else {
+				g = m.shellTerm.Cell(x, v-histLen)
+			}
 			ch := g.Char
 			if ch == 0 {
 				ch = ' '
@@ -242,6 +345,17 @@ func (m *Model) shellStatusLine(inner int) string {
 	}
 	left := s(th.Ok).Bold(true).Render(" ● shell") +
 		s(th.Subtle).Render("  keys go to the pod")
+	if m.shellScroll > 0 && m.shellTerm != nil && m.shellTerm.Mode()&vt.ModeAltScreen == 0 {
+		scroll := clamp(m.shellScroll, 0, m.shellTerm.HistoryLen())
+		if scroll > 0 {
+			unit := "lines"
+			if scroll == 1 {
+				unit = "line"
+			}
+			left = s(th.Warn).Bold(true).Render(fmt.Sprintf(" ↑ %d %s back", scroll, unit)) +
+				s(th.Subtle).Render(" · any key returns")
+		}
+	}
 	right := detachKey + " to detach"
 	gap := inner - lipgloss.Width(left) - len(right) - 1
 	if gap < 1 {

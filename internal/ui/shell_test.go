@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -262,4 +263,224 @@ func TestKeyBytesMapsControlCodes(t *testing.T) {
 			t.Errorf("keyBytes(%v) = %q, want %q", c.msg.Type, got, c.want)
 		}
 	}
+}
+
+func feedShellLines(m *Model, start, count int) {
+	var b strings.Builder
+	for i := start; i < start+count; i++ {
+		fmt.Fprintf(&b, "line-%04d\r\n", i)
+	}
+	m.Update(shellOutMsg{gen: m.shellGen, data: []byte(b.String()), ok: true})
+}
+
+func TestShellScrollbackWithWheelAndSnapToLive(t *testing.T) {
+	m, sh := newShellModel(t)
+	openShell(t, m, sh)
+
+	_, rows := m.shellSize()
+	total := rows + 50
+	feedShellLines(m, 1, total)
+
+	l := m.layout()
+	// Live view shows the tail, not line-0001.
+	liveView := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if strings.Contains(liveView, "line-0001") {
+		t.Fatalf("expected line-0001 to have scrolled off the live view:\n%s", liveView)
+	}
+
+	// Wheel up enough ticks (2 lines per tick) to reach the oldest line.
+	for i := 0; i < 40; i++ {
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+	}
+
+	scrolled := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(scrolled, "line-0001") {
+		t.Errorf("expected line-0001 visible after wheeling up:\n%s", scrolled)
+	}
+	if !strings.Contains(scrolled, "lines back") || !strings.Contains(scrolled, "any key returns") {
+		t.Errorf("expected scrolled status line indicator:\n%s", scrolled)
+	}
+
+	// New output arriving while scrolled must keep the current scrolled view.
+	feedShellLines(m, total+1, 5)
+	stillScrolled := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(stillScrolled, "line-0001") {
+		t.Errorf("new output while scrolled shifted the viewport away from line-0001:\n%s", stillScrolled)
+	}
+
+	// Any forwarded keystroke snaps back to live and restores the normal status line.
+	m.handleKey(key("a"))
+	if got := sh.sent(); got != "a" {
+		t.Errorf("sent %q, want %q", got, "a")
+	}
+	backLive := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if strings.Contains(backLive, "line-0001") {
+		t.Errorf("forwarded key should have snapped back to live:\n%s", backLive)
+	}
+	if !strings.Contains(backLive, "keys go to the pod") {
+		t.Errorf("expected normal status line after snapping to live:\n%s", backLive)
+	}
+}
+
+func TestShellScrollKeysDoNotForwardToPod(t *testing.T) {
+	m, sh := newShellModel(t)
+	openShell(t, m, sh)
+
+	_, rows := m.shellSize()
+	feedShellLines(m, 1, rows+20)
+	l := m.layout()
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyShiftUp})
+	v1 := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(v1, "1 line back") {
+		t.Errorf("shift+up should scroll 1 line back:\n%s", v1)
+	}
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyShiftDown})
+	vLive := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(vLive, "keys go to the pod") {
+		t.Errorf("shift+down should return to live:\n%s", vLive)
+	}
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyShiftHome})
+	vTop := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(vTop, "line-0001") {
+		t.Errorf("shift+home should jump to the top of scrollback:\n%s", vTop)
+	}
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyShiftEnd})
+	vEnd := stripANSI(m.viewMain(l.mainW, l.midH).String())
+	if !strings.Contains(vEnd, "keys go to the pod") {
+		t.Errorf("shift+end should jump back to live:\n%s", vEnd)
+	}
+
+	if got := sh.sent(); got != "" {
+		t.Errorf("scroll keys must not be forwarded to the pod, sent %q", got)
+	}
+}
+
+func TestShellWheelForwardsToAltScreenAndMousePrograms(t *testing.T) {
+	t.Run("alt screen with SGR mouse", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		m.Update(shellOutMsg{gen: m.shellGen, data: []byte("\x1b[?1049h\x1b[?1000h\x1b[?1006h"), ok: true})
+
+		l := m.layout()
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, false))
+
+		want := "\x1b[<64;5;4M\x1b[<65;5;4M"
+		if got := sh.sent(); got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
+
+	t.Run("alt screen with X10 mouse", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		m.Update(shellOutMsg{gen: m.shellGen, data: []byte("\x1b[?1049h\x1b[?1000h"), ok: true})
+
+		l := m.layout()
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+
+		want := string([]byte{0x1b, '[', 'M', 32 + 64, 32 + 5, 32 + 4})
+		if got := sh.sent(); got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
+
+	t.Run("alt screen without mouse mode uses arrow keys", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		m.Update(shellOutMsg{gen: m.shellGen, data: []byte("\x1b[?1049h"), ok: true})
+
+		l := m.layout()
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, false))
+
+		want := "\x1b[A\x1b[A\x1b[A\x1b[B\x1b[B\x1b[B"
+		if got := sh.sent(); got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
+
+	t.Run("alt screen with app cursor mode uses SS3 arrows", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		m.Update(shellOutMsg{gen: m.shellGen, data: []byte("\x1b[?1049h\x1b[?1h"), ok: true})
+
+		l := m.layout()
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, false))
+
+		want := "\x1bOA\x1bOA\x1bOA\x1bOB\x1bOB\x1bOB"
+		if got := sh.sent(); got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
+
+	t.Run("normal screen with mouse mode forwards report instead of scrolling", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		_, rows := m.shellSize()
+		feedShellLines(m, 1, rows+20)
+		m.Update(shellOutMsg{gen: m.shellGen, data: []byte("\x1b[?1000h\x1b[?1006h"), ok: true})
+
+		l := m.layout()
+		m.handleMouse(wheel(l.leftW+5, l.midY+4, true))
+
+		want := "\x1b[<64;5;4M"
+		if got := sh.sent(); got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+		v := stripANSI(m.viewMain(l.mainW, l.midH).String())
+		if !strings.Contains(v, "keys go to the pod") {
+			t.Errorf("wheel should forward to mouse program rather than scroll locally:\n%s", v)
+		}
+	})
+}
+
+func TestShellDetachAndEndWorkWhenScrolled(t *testing.T) {
+	t.Run("ctrl+] detaches while scrolled", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		_, rows := m.shellSize()
+		feedShellLines(m, 1, rows+20)
+		m.handleKey(tea.KeyMsg{Type: tea.KeyShiftHome})
+
+		m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+		if m.mode != modeTable || !sh.isClosed() {
+			t.Fatalf("ctrl+] from scrolled position failed: mode=%v closed=%v", m.mode, sh.isClosed())
+		}
+	})
+
+	t.Run("detach button works while scrolled", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		_, rows := m.shellSize()
+		feedShellLines(m, 1, rows+20)
+		m.handleKey(tea.KeyMsg{Type: tea.KeyShiftHome})
+		_ = m.View() // register bubblezone bounds for [ detach ]
+
+		if !clickZone(m, "close") {
+			t.Fatal("[ detach ] zone not found")
+		}
+		if m.mode != modeTable || !sh.isClosed() {
+			t.Fatalf("[ detach ] from scrolled position failed: mode=%v closed=%v", m.mode, sh.isClosed())
+		}
+	})
+
+	t.Run("session ending on its own works while scrolled", func(t *testing.T) {
+		m, sh := newShellModel(t)
+		openShell(t, m, sh)
+		_, rows := m.shellSize()
+		feedShellLines(m, 1, rows+20)
+		m.handleKey(tea.KeyMsg{Type: tea.KeyShiftHome})
+
+		m.Update(shellOutMsg{gen: m.shellGen, ok: false})
+		if m.mode != modeTable {
+			t.Fatalf("session end from scrolled position failed: mode=%v", m.mode)
+		}
+		_ = sh
+	})
 }

@@ -152,6 +152,16 @@ docker convention, chosen because nothing inside a shell wants it), as does
 the `[ detach ]` button. When the shell exits on its own the panel returns
 to the table.
 
+The emulator keeps a 2000-line scrollback buffer for normal-screen output
+(alternate-screen programs like `vim` and `less` are not recorded). Scroll
+through history with the mouse wheel or `shift+up` / `shift+down` (one line)
+and `shift+home` / `shift+end` (top / live); any key forwarded to the pod
+snaps back to live, while new output arriving in the background keeps your
+scroll position. When a program inside the pod enables mouse reporting, the
+wheel is forwarded to it as SGR/X10 mouse events; on the alternate screen
+without mouse reporting, the wheel sends three up/down arrow keys so pagers
+like `less` scroll directly.
+
 Workloads resolve to one of their pods, the same way logs do. Backends
 without a shell (the offline demo) say so in the status bar rather than
 failing.

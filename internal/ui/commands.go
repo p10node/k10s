@@ -284,7 +284,10 @@ func Help() string {
                           and shows its pods
     d describe · y yaml · l logs (follow, when live)
     s shell — a real interactive shell rendered inside the main panel;
-      ctrl+] detaches. The rest of k10s stays visible while you are in it.
+      wheel or shift+up/down/home/end scrolls 2000 lines of history (any
+      forwarded key returns to live), wheel forwards to mouse/alt-screen
+      programs, ctrl+] detaches. The rest of k10s stays visible while you
+      are in it.
     S shell in the terminal — quits k10s and opens the same pod shell in
       the terminal k10s was started from; exit it to get your prompt back.
     p port-forward (real) · r rollout restart · c scale (prompts for n)
