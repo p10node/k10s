@@ -363,6 +363,9 @@ and a clickable row, so a tab stop there would be a keystroke that leads
 nowhere. Clicking a resource row or an action acts on it without moving
 focus.
 
+Zoomed, the resource list is off screen too: `tab` and `shift+tab` step over
+it, and zooming from the list moves focus to the main pane.
+
 Clicking blank space in the centre pane focuses it. **While a popup is open
 the wheel belongs to the popup** — letting it through meant scrolling a
 picker quietly moved the table behind it. The side panes respond to clicks
