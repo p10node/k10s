@@ -68,7 +68,9 @@ main pane.
 `left` in the main pane goes straight to the resource list, and `right` or
 `enter` there comes back. While the main pane is zoomed, `left` stays put:
 the list is off screen. Held down, `left` stops at the list: its repeats do
-not fold the group there, a fresh press a moment later does.
+not fold the group there, a fresh press a moment later does. A held `enter`
+or `right` stops at the main pane the same way: its repeats do not open the
+selected row.
 
 Clicking a resource row or an action acts on it without moving focus. The
 Resources pane scrolls with the wheel **without changing what is selected**
