@@ -166,7 +166,7 @@ func TestLeftWhileZoomedStaysInTheMainPane(t *testing.T) {
 }
 
 // stepClock gives m a clock that moves only when the test moves it, and
-// returns the function that moves it, so the held-left windows are stepped
+// returns the function that moves it, so the held-key windows are stepped
 // through exactly instead of racing the real clock.
 func stepClock(m *Model) func(time.Duration) {
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -305,8 +305,82 @@ func TestLeftInTheResourceListFoldsAtOnce(t *testing.T) {
 	if !m.collapsed[g] {
 		t.Errorf("left in the resource list did not fold %s", g)
 	}
-	if !m.leftHeldAt.IsZero() || m.leftRepeating {
-		t.Errorf("left in the resource list started a held left (at %v, repeating %v)", m.leftHeldAt, m.leftRepeating)
+	if m.heldKey != "" || !m.heldAt.IsZero() || m.heldRepeating {
+		t.Errorf("left in the resource list started a held %q (at %v, repeating %v)", m.heldKey, m.heldAt, m.heldRepeating)
+	}
+}
+
+// pressEnter sends enter and runs what it starts, so that a row it opens is
+// open when it returns.
+func pressEnter(m *Model) {
+	drainCmd(m, m.handleKey(key("enter")))
+}
+
+// tableWithARow fails the test unless the main pane shows a table with a row
+// selected: a check that enter opened nothing would then pass without enter
+// having anything to open.
+func tableWithARow(t *testing.T, m *Model) {
+	t.Helper()
+	if m.mode != modeTable || m.curName() == "" {
+		t.Fatalf("mode %v, selected %q; the test needs a table with a row selected", m.mode, m.curName())
+	}
+}
+
+// enter in the resource list moves focus to the main pane, where enter opens
+// the selected row. The repeats of a held enter must stop at the main pane, as
+// those of a held left stop at the resource list.
+func TestHeldEnterStopsAtTheMainPane(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusList
+	tableWithARow(t, m)
+
+	pressEnter(m)
+	step(heldKeyWindow - time.Millisecond)
+	pressEnter(m)
+	for i := 0; i < 10; i++ {
+		step(heldRepeatWindow - time.Millisecond)
+		pressEnter(m)
+	}
+	if m.focus != focusMain {
+		t.Fatalf("held enter landed on %v, want focusMain", m.focus)
+	}
+	if m.mode != modeTable {
+		t.Errorf("held enter opened %q (mode %v)", m.curName(), m.mode)
+	}
+}
+
+// Once enter is let go, the next one opens the row as before.
+func TestEnterOpensAgainAfterAPause(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusList
+	tableWithARow(t, m)
+
+	pressEnter(m)
+	step(heldKeyWindow)
+	pressEnter(m)
+	if m.mode == modeTable {
+		t.Errorf("enter %v after the first did not open %q", heldKeyWindow, m.curName())
+	}
+}
+
+// The hold belongs to the key that moved focus: after right, enter is a fresh
+// press and opens the row at once. The clock stands still, so only that can
+// let it through.
+func TestEnterAfterRightOpensAtOnce(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	stepClock(m)
+	m.focus = focusList
+	tableWithARow(t, m)
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyRight})
+	pressEnter(m)
+	if m.mode == modeTable {
+		t.Errorf("enter right after right did not open %q", m.curName())
 	}
 }
 
