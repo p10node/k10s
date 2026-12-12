@@ -191,15 +191,17 @@ type Model struct {
 	lastClickRow int
 	lastClickAt  time.Time
 
-	// The held-left guard, see heldKeyWindow: when left last took focus from
-	// the main pane to the resource list, or came again as that key still
-	// held down, and whether a repeat of it has come yet. Any other key, a
-	// click or a fresh left clears both; startHeldLeft and endHeldLeft keep
-	// the two together.
-	leftHeldAt    time.Time
-	leftRepeating bool
+	// The held-key guard, see heldKeyWindow: the key that last moved focus
+	// between the main pane and the resource list (left one way, right or
+	// enter the other), when it did or came again as that key still held
+	// down, and whether a repeat of it has come yet. Any other key, a click or
+	// a fresh press clears all three; startHeldKey and endHeldKey keep them
+	// together.
+	heldKey       string
+	heldAt        time.Time
+	heldRepeating bool
 
-	// now is the clock the held-left guard reads: time.Now, except in tests,
+	// now is the clock the held-key guard reads: time.Now, except in tests,
 	// which step a fake one through the windows exactly.
 	now func() time.Time
 
@@ -1321,8 +1323,8 @@ func (m *Model) switchContextCmd(name string) tea.Cmd {
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	key := msg.String()
-	if key != "left" {
-		m.endHeldLeft() // any other key ends a held left
+	if key != m.heldKey {
+		m.endHeldKey() // any other key ends a held one
 	}
 
 	// A running shell owns the keyboard: everything except the detach key
@@ -1479,6 +1481,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return m.focusNext(-1)
 		case "right", "enter":
 			m.focus = focusMain
+			m.startHeldKey(key)
 			return nil
 		case " ", "space":
 			// Space folds the group you are standing in. While a search is
@@ -1493,7 +1496,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			// group away. Space is the toggle that also opens it again. The
 			// repeats of a left still held from the main pane only meant to
 			// get here, so they fold nothing.
-			if m.leftStillHeld() {
+			if m.keyStillHeld(key) {
 				return nil
 			}
 			if m.search == "" && !m.collapsed[m.curKind().Group] {
@@ -1571,6 +1574,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	// The repeats of an enter or right still held from the resource list only
+	// meant to get here, so they open nothing: the selected row, a namespace,
+	// a retry on the No cluster panel. A held left is checked in the list, not
+	// here: a wheel scroll or a describe can bring focus back here without a
+	// key, and a left then goes to the list again.
+	if key != "left" && m.keyStillHeld(key) {
+		return nil
+	}
+
 	// With no cluster there is no table to search or act on, so the No
 	// cluster panel's own two keys take precedence over the action hotkeys
 	// they collide with ("r" is Rollout Restart, which has nothing to
@@ -1624,7 +1636,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		// not bound with it: docs/plan.md gives "h" to Helm's history.
 		if !m.zoomed {
 			m.focus = focusList
-			m.startHeldLeft()
+			m.startHeldKey(key)
 		}
 	case "T":
 		m.themeIdx = (m.themeIdx + 1) % len(m.themes)
@@ -1786,6 +1798,9 @@ func (m *Model) scrollPaneAt(x, y, delta int) {
 
 	switch pane {
 	case focusMain:
+		// A wheel tick comes between key presses, as a click does, so an
+		// enter after it is a fresh press, on the row the wheel picked.
+		m.endHeldKey()
 		if m.mode == modeShell {
 			m.scrollShellAt(x, y, delta)
 			return
@@ -1828,54 +1843,58 @@ func (m *Model) scrollMain(delta int) {
 // has to be recognised here.
 const doubleClickWindow = 400 * time.Millisecond
 
-// heldKeyWindow is how soon the first left after the one that moved focus to
-// the resource list must come to count as that key still held down.
-// Terminals send a held key's repeats as fresh presses: the first after the
-// keyboard's repeat delay (0.5 s on macOS by default, 660 ms in the X
-// server's defaults), then many times a second. Without it, one long press of
-// left in the main pane would move focus to the resource list and then fold
-// the group there, a choice that is saved. A keyboard set to wait longer than
-// this before repeating is knowingly not covered: its first repeat folds, as
-// a fresh press does.
+// heldKeyWindow is how soon the first press of the key that just moved focus
+// (left to the resource list, right or enter back to the main pane) must come
+// to count as that key still held down. Terminals send a held key's repeats
+// as fresh presses: the first after the keyboard's repeat delay (0.5 s on
+// macOS by default, 660 ms in the X server's defaults), then many times a
+// second. Without it, one long press would move focus and then go on to act
+// in the pane it reached: a held left would fold the group in the resource
+// list, a choice that is saved, and a held enter would open the selected row.
+// A keyboard set to wait longer than this before repeating is knowingly not
+// covered: its first repeat acts, as a fresh press does.
 const heldKeyWindow = 750 * time.Millisecond
 
-// heldRepeatWindow is how soon each later left must follow the one before
+// heldRepeatWindow is how soon each later press must follow the one before
 // once the first repeat has come. Repeats then come at the keyboard's repeat
 // rate, many times a second, so this can be far shorter than heldKeyWindow,
 // and taps get through: a second tap inside heldKeyWindow cannot be told from
-// a first repeat and folds nothing, but a third folds unless it is as quick
-// as a repeat. The window is measured as each press arrives, so a gap longer
-// than this folds even with the key still down, whether the keyboard repeats
+// a first repeat and does nothing, but a third acts unless it is as quick as
+// a repeat. The window is measured as each press arrives, so a gap longer
+// than this acts even with the key still down, whether the keyboard repeats
 // that slowly or a slow link held the repeats back.
 const heldRepeatWindow = 150 * time.Millisecond
 
-// startHeldLeft notes that left has just taken focus from the main pane to
-// the resource list, so that its repeats can be told apart there.
-func (m *Model) startHeldLeft() {
-	m.leftHeldAt, m.leftRepeating = m.now(), false
+// startHeldKey notes that key has just moved focus between the main pane and
+// the resource list, so that its repeats can be told apart where it landed.
+func (m *Model) startHeldKey(key string) {
+	m.heldKey, m.heldAt, m.heldRepeating = key, m.now(), false
 }
 
-// endHeldLeft forgets a held left: something else came in between, so the
-// next left is a fresh press.
-func (m *Model) endHeldLeft() {
-	m.leftHeldAt, m.leftRepeating = time.Time{}, false
+// endHeldKey forgets a held key: something else came in between, so the next
+// press of it is a fresh one.
+func (m *Model) endHeldKey() {
+	m.heldKey, m.heldAt, m.heldRepeating = "", time.Time{}, false
 }
 
-// leftStillHeld reports whether a left in the resource list is a repeat of
-// the one that brought focus there, and if so keeps the hold going: the first
-// repeat has heldKeyWindow to come, each later one heldRepeatWindow. A left
-// that comes too late is a fresh press and ends the hold.
-func (m *Model) leftStillHeld() bool {
+// keyStillHeld reports whether key is a repeat of the one that just moved
+// focus, and if so keeps the hold going: the first repeat has heldKeyWindow
+// to come, each later one heldRepeatWindow. A press that comes too late is a
+// fresh one and ends the hold.
+func (m *Model) keyStillHeld(key string) bool {
+	if m.heldKey == "" || key != m.heldKey {
+		return false
+	}
 	window := heldKeyWindow
-	if m.leftRepeating {
+	if m.heldRepeating {
 		window = heldRepeatWindow
 	}
 	now := m.now()
-	if now.Sub(m.leftHeldAt) >= window {
-		m.endHeldLeft()
+	if now.Sub(m.heldAt) >= window {
+		m.endHeldKey()
 		return false
 	}
-	m.leftHeldAt, m.leftRepeating = now, true
+	m.heldAt, m.heldRepeating = now, true
 	return true
 }
 
@@ -2835,10 +2854,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return nil
 	}
-	// A click comes between key presses, so a left after it is a fresh one,
+	// A click comes between key presses, so a key after it is a fresh press,
 	// even inside the held-key window: clicking a kind in another group and
 	// then pressing left folds that group.
-	m.endHeldLeft()
+	m.endHeldKey()
 
 	if m.confirm != nil {
 		notice := m.confirm.notice
