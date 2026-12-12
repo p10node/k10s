@@ -1576,8 +1576,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 
 	// The repeats of an enter or right still held from the resource list only
 	// meant to get here, so they open nothing: the selected row, a namespace,
-	// a retry on the No cluster panel.
-	if m.keyStillHeld(key) {
+	// a retry on the No cluster panel. A held left is checked in the list, not
+	// here: a wheel scroll or a describe can bring focus back here without a
+	// key, and a left then goes to the list again.
+	if key != "left" && m.keyStillHeld(key) {
 		return nil
 	}
 
@@ -1796,6 +1798,9 @@ func (m *Model) scrollPaneAt(x, y, delta int) {
 
 	switch pane {
 	case focusMain:
+		// A wheel tick comes between key presses, as a click does, so an
+		// enter after it is a fresh press, on the row the wheel picked.
+		m.endHeldKey()
 		if m.mode == modeShell {
 			m.scrollShellAt(x, y, delta)
 			return

@@ -878,3 +878,103 @@ func TestWheelInPaletteMovesItsSelection(t *testing.T) {
 		t.Error("the wheel should move the palette selection")
 	}
 }
+
+// A wheel scroll over the main pane focuses it without a key, so a left there
+// soon after the one that went to the resource list is a fresh press: it goes
+// to the list again.
+func TestLeftAfterTheWheelGoesToTheList(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusMain
+
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if m.focus != focusList {
+		t.Fatalf("left went to %v, want focusList", m.focus)
+	}
+	step(100 * time.Millisecond)
+	l := m.layout()
+	m.handleMouse(wheel(l.leftW+2, l.midY+2, false))
+	if m.focus != focusMain {
+		t.Fatalf("the wheel over the main pane left focus on %v, want focusMain", m.focus)
+	}
+	step(100 * time.Millisecond)
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if m.focus != focusList {
+		t.Errorf("left after the wheel stayed on %v, want focusList", m.focus)
+	}
+}
+
+// A describe that lands after a left puts focus back in the main pane, and a
+// left there goes to the resource list again.
+func TestLeftAfterADescribeGoesToTheList(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusMain
+	tableWithARow(t, m)
+
+	describe := m.handleKey(key("d"))
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	drainCmd(m, describe)
+	if m.focus != focusMain || m.mode != modeText {
+		t.Fatalf("the describe landed with focus %v, mode %v; want focusMain, modeText", m.focus, m.mode)
+	}
+	step(300 * time.Millisecond)
+	m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	if m.focus != focusList {
+		t.Errorf("left after the describe stayed on %v, want focusList", m.focus)
+	}
+}
+
+// The wheel can pick another row after enter brought focus to the main pane,
+// and enter then opens that row.
+func TestEnterOpensARowPickedWithTheWheel(t *testing.T) {
+	m := newTestModel(t, mock.New(""))
+	dismissOnboarding(m)
+	step := stepClock(m)
+	m.focus = focusList
+	tableWithARow(t, m)
+
+	pressEnter(m)
+	if m.focus != focusMain {
+		t.Fatalf("enter in the list went to %v, want focusMain", m.focus)
+	}
+	before := m.curName()
+	step(200 * time.Millisecond)
+	l := m.layout()
+	drainCmd(m, m.handleMouse(wheel(l.leftW+2, l.midY+2, false)))
+	if m.curName() == before {
+		t.Fatalf("the wheel did not move the selection from %q", before)
+	}
+	step(200 * time.Millisecond)
+	pressEnter(m)
+	if m.mode == modeTable {
+		t.Errorf("enter on %q, picked with the wheel, opened nothing", m.curName())
+	}
+}
+
+// On the No cluster panel enter retries the connection. The repeats of an
+// enter held from the resource list stop at the panel, and a fresh enter
+// after a pause retries.
+func TestHeldEnterDoesNotRetryOnTheNoClusterPanel(t *testing.T) {
+	m := newStartupModel(t, noCluster("connection refused"))
+	m.Update(m.connectCmd("")())
+	if !m.offline || m.mode != modeTable {
+		t.Fatalf("offline=%v mode=%v, the test needs the No cluster panel", m.offline, m.mode)
+	}
+	step := stepClock(m)
+	m.focus = focusList
+
+	if cmd := m.handleKey(key("enter")); cmd != nil || m.focus != focusMain {
+		t.Fatalf("enter in the list: cmd=%v focus=%v, want no command and focusMain", cmd != nil, m.focus)
+	}
+	step(100 * time.Millisecond)
+	if cmd := m.handleKey(key("enter")); cmd != nil || m.connecting {
+		t.Errorf("a held enter retried the connection (cmd=%v connecting=%v)", cmd != nil, m.connecting)
+	}
+	step(time.Second)
+	if cmd := m.handleKey(key("enter")); cmd == nil || !m.connecting {
+		t.Errorf("enter after a pause: cmd=%v connecting=%v, want a retry", cmd != nil, m.connecting)
+	}
+}

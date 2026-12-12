@@ -90,6 +90,12 @@ Key tokens are comma-separated. Multi-char tokens are sent as one rune batch
 left right pgup pgdown ctrl+a ctrl+s ctrl+p shift+tab backspace` (see the
 `special` map in `cmd/shot/main.go`).
 
+`shot` sends the keys back to back, faster than any key repeat, so k10s takes
+a `left`, `right` or `enter` that crosses between the resource list and the
+main pane and then comes again for a held key: `left,enter,enter` stops at the
+table instead of opening the row. Put any other key between the two, as in
+`left,enter,down,up,enter`.
+
 Because real actions are async `tea.Cmd`s, `shot` runs the returned command
 and feeds the result back (`drain`), following the chain only while the
 message is one of the UI's own async messages (`ui.IsAsyncMsg`) — otherwise a
