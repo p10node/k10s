@@ -111,6 +111,7 @@ func (m *Model) handleShellKey(msg tea.KeyMsg) tea.Cmd {
 // scrollShellBy moves the local scrollback offset by lines (positive = older,
 // negative = newer toward live). No-op on the alternate screen.
 func (m *Model) scrollShellBy(lines int) {
+	m.clearTextSel()
 	if m.shellTerm == nil || m.shellTerm.Mode()&vt.ModeAltScreen != 0 {
 		return
 	}
@@ -231,6 +232,7 @@ func keyBytes(msg tea.KeyMsg) []byte {
 
 // closeShell tears down the session and returns to the table.
 func (m *Model) closeShell(toast string) {
+	m.clearTextSel()
 	if m.shellSess != nil {
 		if err := m.shellSess.Close(); err != nil {
 			toast = "close shell: " + err.Error()

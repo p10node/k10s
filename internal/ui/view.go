@@ -14,6 +14,20 @@ import (
 )
 
 func (m *Model) View() string {
+	scanned := m.renderScannedFrame()
+	if scanned == "" {
+		return ""
+	}
+	m.lastFrame = scanned
+	if m.textSel.active && !m.modalOpen() {
+		if curRect, ok := m.selRectFor(m.textSel.pane); ok && curRect == m.textSel.rect {
+			return m.applySelectionHighlight(scanned)
+		}
+	}
+	return scanned
+}
+
+func (m *Model) renderScannedFrame() string {
 	if m.w < 10 || m.h < 8 {
 		return ""
 	}

@@ -29,6 +29,7 @@ func newTestModel(t *testing.T, src domain.Source) *Model {
 	t.Helper()
 	t.Setenv("K10S_CONFIG", t.TempDir()+"/config.yaml")
 	m := New(src)
+	m.copyFn = func(string) error { return nil }
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 44})
 	return m
 }
