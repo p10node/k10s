@@ -63,7 +63,7 @@ func (c SlashCommand) prefixed(head string) bool {
 var clusterCommands = []SlashCommand{
 	{Name: "/theme", Desc: "theme picker with live preview"},
 	{Name: "/settings", Desc: "CLI name, update check"},
-	{Name: "/mouse", Desc: "toggle mouse capture — off lets you select & copy"},
+	{Name: "/mouse", Desc: "toggle copy mode — drag-select inside any pane without clicking"},
 	{Name: "/update", Args: "[skip]", Desc: "check for a newer k10s and install it", OptArgs: true},
 	{Name: "/version", Desc: "which build is running, and what the last check found"},
 	{Name: "/demo", Desc: "open k10s's built-in demo cluster — sample data, :ctx leaves it"},
@@ -300,10 +300,11 @@ func Help() string {
                         built-in keys win unless override: true
 
   COPY / SELECT
-    ctrl+s              toggle mouse capture (or /mouse). With it OFF the
-                        terminal does its own selection, so you can
-                        drag-select and copy; clicking rows/buttons resumes
-                        when you turn it back on.
+    drag inside pane    click and drag inside any view (tables, describe/YAML,
+                        logs, shell, prompt) to select strictly within its
+                        box and copy on release
+    ctrl+s              toggle copy mode (or /mouse) so dragging in any pane
+                        never triggers row clicks or action buttons
 
   SEARCH EVERYTHING
     ctrl+p              one box that finds resource kinds and objects.
@@ -341,8 +342,8 @@ func Help() string {
 
     /theme              theme picker, previews live (tab → Save, esc cancels)
     /settings           CLI name + update check, in one dialog
-    /mouse              same as ctrl+s: release the mouse so the terminal
-                        can drag-select and copy
+    /mouse              same as ctrl+s: toggle copy mode so drag-select works
+                        in every pane without accidental clicks
     /update             check GitHub for a newer k10s and install it over
                         this binary. Confirms first, verifies the download
                         against the release checksums, then offers to restart

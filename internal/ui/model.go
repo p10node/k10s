@@ -225,9 +225,14 @@ type Model struct {
 	// command or AI prompt is readable while typing it.
 	promptZoom bool
 
-	// mouseOff disables mouse capture so the terminal's own selection (and
-	// therefore copy) works.
+	// mouseOff enables copy mode so clicking rows/actions is paused while
+	// dragging inside any pane to select and copy text.
 	mouseOff bool
+
+	// textSel holds an in-app drag selection confined to one panel.
+	textSel   textSelection
+	lastFrame string
+	copyFn    func(string) error
 
 	// nsPinned marks a namespace restored from config, so the first
 	// connection doesn't overwrite it with the context's own default.
@@ -562,6 +567,7 @@ func (m *Model) setZoomed(on bool) {
 	if m.zoomed == on {
 		return
 	}
+	m.clearTextSel()
 	m.zoomed = on
 	if on && m.focus == focusList {
 		m.focus = focusMain
@@ -623,6 +629,7 @@ func (m *Model) listTop(total int) int {
 
 // scrollListPane moves the Resources pane by delta lines and nothing else.
 func (m *Model) scrollListPane(delta int) {
+	m.clearTextSel()
 	total := len(m.listEntries())
 	// From where the pane actually is, not from a stale offset a resize may
 	// have left behind.
@@ -944,6 +951,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		m.clearTextSel()
 		if m.mode == modeShell && m.shellSess != nil {
 			cols, rows := m.shellSize()
 			m.shellTerm.Resize(cols, rows)
@@ -1114,6 +1122,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		before := m.shellTerm.HistoryTotal()
 		_, _ = m.shellTerm.Write(msg.data)
+		if !m.textSel.dragging && m.textSel.active && m.textSel.pane == selPaneMain && m.shellScroll == 0 {
+			m.clearTextSel()
+		}
 		if m.shellScroll > 0 {
 			pushed := int(m.shellTerm.HistoryTotal() - before)
 			m.shellScroll = clamp(m.shellScroll+pushed, 0, m.shellTerm.HistoryLen())
@@ -1156,6 +1167,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		msg.line = truncateLogLine(msg.line, maxLogLineBytes)
 		m.textLines = append(m.textLines, msg.line)
+		if m.textSel.dragging && m.textSel.pane == selPaneMain && m.logFollow {
+			m.logFollow = false
+		} else if !m.textSel.dragging && m.logFollow && m.textSel.active && m.textSel.pane == selPaneMain {
+			m.clearTextSel()
+		}
 		// While paused, a new line arriving at the bottom would shift the
 		// view; keep the same content in place by growing the offset. The
 		// offset counts display rows, so a line that wraps has to push by
@@ -1331,7 +1347,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// belongs to the program in the pod — ctrl+c included, since interrupting
 	// a command in there is the whole reason you reach for it.
 	if m.mode == modeShell {
+		m.clearTextSel()
 		return m.handleShellKey(msg)
+	}
+
+	if key == "esc" && m.textSel.active && !m.modalOpen() && m.focus != focusPrompt {
+		m.clearTextSel()
+		return nil
+	}
+	if key != "ctrl+s" {
+		m.clearTextSel()
 	}
 
 	if key == "ctrl+c" {
@@ -1818,6 +1843,7 @@ func (m *Model) scrollPaneAt(x, y, delta int) {
 // scrollMain scrolls the centre pane, honouring whether it's showing a
 // table or a text view.
 func (m *Model) scrollMain(delta int) {
+	m.clearTextSel()
 	if m.mode == modeLogs {
 		m.logScrollBy(-delta)
 		return
@@ -1996,27 +2022,23 @@ func (m *Model) globalShortcut(msg tea.KeyMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// toggleMouse turns mouse capture off and on. While k10s captures the mouse
-// the terminal can't do its own click-drag selection, so there is no way to
-// copy text out; switching capture off hands selection back to the terminal
-// (clicking rows/buttons stops working until it's switched back).
+// toggleMouse switches copy mode on and off. Mouse capture stays active so
+// drag selection stays strictly inside the started panel instead of letting
+// the terminal highlight across borders into neighbouring panes.
 func (m *Model) toggleMouse() tea.Cmd {
 	m.mouseOff = !m.mouseOff
 	if m.mouseOff {
-		m.toast = "mouse off — drag to select & copy · ctrl+s to re-enable clicking"
-		return tea.DisableMouse
+		m.toast = "copy mode — drag inside a pane to select & copy · ctrl+s to exit"
+		return tea.EnableMouseCellMotion
 	}
-	m.toast = "mouse on — click rows, actions and buttons"
+	m.clearTextSel()
+	m.toast = "mouse on — click rows & buttons, or drag inside a pane to copy"
 	return tea.EnableMouseCellMotion
 }
 
-// resumeMouseAfterExec restores the capture mode that Bubble Tea turns off
-// while an external terminal process (such as $EDITOR) is running. Returning
-// nil in copy mode preserves the user's deliberate ctrl+s choice.
+// resumeMouseAfterExec restores mouse capture that Bubble Tea turns off while
+// an external terminal process (such as $EDITOR) is running.
 func (m *Model) resumeMouseAfterExec() tea.Cmd {
-	if m.mouseOff {
-		return nil
-	}
 	return tea.EnableMouseCellMotion
 }
 
@@ -2144,6 +2166,7 @@ func (m *Model) syncScroll() {
 }
 
 func (m *Model) selectResource(i int) {
+	m.clearTextSel()
 	if i == m.resIdx {
 		// The kind you are already on is not a no-op: from a describe, a
 		// log stream or a shell, clicking "Pods" is how you get back to the
@@ -2169,6 +2192,7 @@ func (m *Model) selectResource(i int) {
 // appending lines nobody can see, and a shell left open keeps the pod's
 // exec alive until something else happens to close it.
 func (m *Model) backToTable() {
+	m.clearTextSel()
 	m.logGen++
 	m.logLoading = false
 	m.logCh = nil
@@ -2498,6 +2522,7 @@ func (m *Model) startEdit(kind, ns, name string) tea.Cmd {
 }
 
 func (m *Model) showText(title, body string) {
+	m.clearTextSel()
 	if m.logStop != nil {
 		m.logStop()
 		m.logStop = nil
@@ -2805,9 +2830,26 @@ func (m *Model) sugTop(n int) int {
 // ---- mouse ----------------------------------------------------------------
 
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if m.textSel.dragging {
+		switch msg.Action {
+		case tea.MouseActionMotion:
+			if msg.Button == tea.MouseButtonLeft {
+				m.updateTextSel(msg.X, msg.Y)
+				return nil
+			}
+			return m.finishTextSel(msg.X, msg.Y)
+		case tea.MouseActionRelease:
+			return m.finishTextSel(msg.X, msg.Y)
+		case tea.MouseActionPress:
+			if !tea.MouseEvent(msg).IsWheel() {
+				m.clearTextSel()
+			}
+		}
+	}
+
 	// Track what the pointer is over so the Actions pane can show a hover
 	// highlight. Motion events arrive constantly; this must stay trivial.
-	if !m.modalOpen() {
+	if !m.modalOpen() && !m.mouseOff {
 		m.hoverAct = ""
 		for _, a := range Actions {
 			if zone.Get("act:" + a.ID).InBounds(msg) {
@@ -2815,6 +2857,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 				break
 			}
 		}
+	} else {
+		m.hoverAct = ""
 	}
 
 	wheel := 0
@@ -2823,6 +2867,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		wheel = -1
 	case tea.MouseButtonWheelDown:
 		wheel = 1
+	}
+
+	if wheel != 0 {
+		m.clearTextSel()
 	}
 
 	// An open popup owns the wheel. Letting it fall through to the pane
@@ -2854,10 +2902,18 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return nil
 	}
+	m.clearTextSel()
 	// A click comes between key presses, so a key after it is a fresh press,
 	// even inside the held-key window: clicking a kind in another group and
 	// then pressing left folds that group.
 	m.endHeldKey()
+
+	if m.mouseOff && !m.modalOpen() {
+		if pane, rect, ok := m.selPaneAt(msg.X, msg.Y); ok {
+			m.beginTextSel(pane, rect, msg.X, msg.Y)
+		}
+		return nil
+	}
 
 	if m.confirm != nil {
 		notice := m.confirm.notice
@@ -2960,6 +3016,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	if zone.Get("prompt").InBounds(msg) {
 		m.focus = focusPrompt
+		if pane, rect, ok := m.selPaneAt(msg.X, msg.Y); ok && pane == selPanePrompt {
+			m.beginTextSel(pane, rect, msg.X, msg.Y)
+		}
 		return m.input.Focus()
 	}
 	if zone.Get("tablesearch").InBounds(msg) {
@@ -2992,23 +3051,28 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 
-	_, curRows := m.tableData()
-	for i := range curRows {
-		if zone.Get(fmt.Sprintf("row:%d", i)).InBounds(msg) {
-			m.focus = focusMain
-			m.rowIdx = i
-			m.rowMem[m.curKind().Key] = i
+	if m.mode == modeTable {
+		_, curRows := m.tableData()
+		for i := range curRows {
+			if zone.Get(fmt.Sprintf("row:%d", i)).InBounds(msg) {
+				m.focus = focusMain
+				m.rowIdx = i
+				m.rowMem[m.curKind().Key] = i
 
-			// A second click on the same row within the double-click window
-			// opens it, same as enter.
-			now := time.Now()
-			double := m.lastClickRow == i && now.Sub(m.lastClickAt) < doubleClickWindow
-			m.lastClickRow, m.lastClickAt = i, now
-			if double {
-				m.lastClickAt = time.Time{} // don't let a triple click re-fire
-				return m.openSelected()
+				// A second click on the same row within the double-click window
+				// opens it, same as enter.
+				now := time.Now()
+				double := m.lastClickRow == i && now.Sub(m.lastClickAt) < doubleClickWindow
+				m.lastClickRow, m.lastClickAt = i, now
+				if double {
+					m.lastClickAt = time.Time{} // don't let a triple click re-fire
+					return m.openSelected()
+				}
+				if pane, rect, ok := m.selPaneAt(msg.X, msg.Y); ok && pane == selPaneMain {
+					m.beginTextSel(pane, rect, msg.X, msg.Y)
+				}
+				return nil
 			}
-			return nil
 		}
 	}
 	if m.mode == modeLogs {
@@ -3033,6 +3097,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	// Nothing specific was hit, so treat the click as "work here": clicking
 	// blank space inside a pane still selects that pane.
 	m.focusPaneAt(msg.X, msg.Y)
+	if pane, rect, ok := m.selPaneAt(msg.X, msg.Y); ok && (pane == selPaneMain || pane == selPanePrompt) {
+		m.beginTextSel(pane, rect, msg.X, msg.Y)
+	}
 	return nil
 }
 

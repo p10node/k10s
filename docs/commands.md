@@ -46,7 +46,7 @@ enter runs it. `tab` always completes rather than runs.
 |-------------|----------|-----------------------------------------------------------------------------------------------|
 | `/theme`    |          | theme picker with live preview                                                                |
 | `/settings` |          | CLI name and the update check; AI controls are disabled                                       |
-| `/mouse`    |          | toggle mouse capture — same as `ctrl+s`                                                       |
+| `/mouse`    |          | toggle copy mode — drag-select inside any pane without clicking, same as `ctrl+s`             |
 | `/update`   | `[skip]` | check GitHub for a newer k10s and install it over this binary                                 |
 | `/version`  |          | which build is running, and what the last check found                                         |
 | `/demo`     |          | switch to k10s's built-in demo cluster (`k10s-demo`) — sample data; `:ctx` leaves it          |
