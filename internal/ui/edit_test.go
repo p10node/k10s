@@ -56,7 +56,11 @@ func TestEditExitRestoresMouseCapture(t *testing.T) {
 func TestEditExitKeepsMouseDisabledInCopyMode(t *testing.T) {
 	m := newTestModel(t, mock.New(""))
 	m.mouseOff = true
-	if cmd := m.resumeMouseAfterExec(); cmd != nil {
-		t.Error("external-process return should not enable mouse capture in copy mode")
+	cmd := m.resumeMouseAfterExec()
+	if cmd == nil {
+		t.Fatal("external-process return should keep mouse capture enabled for pane-confined selection in copy mode")
+	}
+	if got := fmt.Sprintf("%T", cmd()); got != "tea.enableMouseCellMotionMsg" {
+		t.Fatalf("resume command = %s, want tea.enableMouseCellMotionMsg", got)
 	}
 }

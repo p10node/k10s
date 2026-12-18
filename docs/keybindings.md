@@ -10,10 +10,10 @@
 | `←` / `→`              | focus resource list (from the main pane) / main pane (from the list)                                                          |
 | `enter` / double-click | open the selected item — logs if it has them, else describe. On the Namespaces table it switches namespace and shows its pods |
 | `z`                    | zoom / restore main pane                                                                                                      |
-| `esc`                  | close text view → restore zoom (in that order)                                                                                |
+| `esc`                  | clear text selection → close text view → restore zoom, in that order                                                          |
 | `T` / `ctrl+t`         | next / previous theme                                                                                                         |
 | `ctrl+p`               | **search everything** — kinds and objects in one box                                                                          |
-| `ctrl+s`               | toggle mouse capture (copy-mode)                                                                                              |
+| `ctrl+s`               | toggle copy mode — drag-select inside any pane without clicking                                                               |
 | `/`                    | commands — namespace, context, theme, settings                                                                                |
 | `:`                    | narrowing — search, filter, scale                                                                                             |
 | `f`                    | find: focus the main table's row-search box                                                                                   |
@@ -30,10 +30,16 @@
 
 ## Copy & select
 
-k10s captures the mouse, which stops the terminal doing its own click-drag
-selection. `ctrl+s` (or `/mouse`) releases it: drag-select and copy as usual,
-and the status dot changes to `✂` while capture is off. Press it again to get
-clicking back.
+Click and drag inside any view — resource tables, describe or YAML, logs,
+in-panel shell, or the prompt — to select text strictly inside that panel's
+inner box and copy on release via the system clipboard and OSC 52. Panel
+borders, log line numbers, and bottom status bars are excluded automatically;
+press `esc` to clear the highlight.
+
+Press `ctrl+s` or run `/mouse` to toggle copy mode, indicated by `✂` in the
+status bar. Copy mode keeps mouse capture active so selection stays confined to
+the started pane across all panels including Resources and Actions while
+pausing row clicks and action buttons.
 
 ## Search
 
