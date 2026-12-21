@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -95,40 +96,114 @@ func logLevelStyle(th theme.Theme, tok string) (lipgloss.Color, bool) {
 // renderLogLine colours the level token and dims the leading timestamp,
 // leaving the message itself in the normal foreground.
 func renderLogLine(th theme.Theme, s string) string {
+	return renderLogLineMatches(th, s, "")
+}
+
+// renderLogLineMatches is renderLogLine with query occurrences highlighted.
+func renderLogLineMatches(th theme.Theme, s, query string) string {
 	bg := th.Bg
 	st := func(c lipgloss.Color) lipgloss.Style {
 		return lipgloss.NewStyle().Background(bg).Foreground(c)
 	}
+	matchStyle := lipgloss.NewStyle().Background(th.SelBg).Foreground(th.SelFg).Bold(true)
+	ranges := logMatchRanges(s, query)
+	write := func(b *strings.Builder, text string, start int, base lipgloss.Style) {
+		if text == "" {
+			return
+		}
+		if len(ranges) == 0 {
+			b.WriteString(base.Render(text))
+			return
+		}
+		end, cur := start+len(text), 0
+		for _, r := range ranges {
+			a, c := max(r[0], start), min(r[1], end)
+			if a >= c {
+				continue
+			}
+			if a-start > cur {
+				b.WriteString(base.Render(text[cur : a-start]))
+			}
+			b.WriteString(matchStyle.Render(text[a-start : c-start]))
+			cur = c - start
+		}
+		if cur < len(text) {
+			b.WriteString(base.Render(text[cur:]))
+		}
+	}
 
 	fields := strings.Fields(s)
 	if len(fields) == 0 {
-		return st(th.Fg).Render(s)
+		var b strings.Builder
+		write(&b, s, 0, st(th.Fg))
+		return b.String()
 	}
-
 	var b strings.Builder
-	rest := s
+	rest, pos := s, 0
 	for _, f := range fields[:min(len(fields), 3)] {
 		idx := strings.Index(rest, f)
 		if idx < 0 {
 			break
 		}
-		b.WriteString(st(th.Fg).Render(rest[:idx]))
+		write(&b, rest[:idx], pos, st(th.Fg))
+		pos += idx
 		rest = rest[idx+len(f):]
-
 		switch {
 		case looksLikeTimestamp(f):
-			b.WriteString(st(th.Subtle).Render(f))
+			write(&b, f, pos, st(th.Subtle))
 		default:
 			if col, ok := logLevelStyle(th, f); ok {
-				b.WriteString(lipgloss.NewStyle().Background(bg).Foreground(col).Bold(true).Render(f))
+				write(&b, f, pos, lipgloss.NewStyle().Background(bg).Foreground(col).Bold(true))
 			} else {
-				b.WriteString(st(th.Fg).Render(f))
+				write(&b, f, pos, st(th.Fg))
 			}
 		}
+		pos += len(f)
 	}
-	b.WriteString(st(th.Fg).Render(rest))
+	write(&b, rest, pos, st(th.Fg))
 	return b.String()
 }
+
+// logMatchRanges finds non-overlapping case-insensitive occurrences of query
+// in s and returns their byte offsets.
+func logMatchRanges(s, query string) [][2]int {
+	if s == "" || query == "" {
+		return nil
+	}
+	q := []rune(strings.ToLower(query))
+	var rs []rune
+	var starts []int
+	for i, r := range s {
+		rs = append(rs, unicode.ToLower(r))
+		starts = append(starts, i)
+	}
+	if len(q) == 0 || len(rs) < len(q) {
+		return nil
+	}
+	var out [][2]int
+	for i := 0; i+len(q) <= len(rs); {
+		hit := true
+		for j := range q {
+			if rs[i+j] != q[j] {
+				hit = false
+				break
+			}
+		}
+		if hit {
+			end := len(s)
+			if i+len(q) < len(starts) {
+				end = starts[i+len(q)]
+			}
+			out = append(out, [2]int{starts[i], end})
+			i += len(q)
+		} else {
+			i++
+		}
+	}
+	return out
+}
+
+func logLineMatches(s, query string) bool { return len(logMatchRanges(s, query)) > 0 }
 
 // looksLikeTimestamp is a cheap shape test — enough to dim the leading
 // RFC3339-ish stamp kubectl prepends, without parsing dates on every line.
@@ -153,8 +228,13 @@ func (m *Model) logBody(inner, rows int) []string {
 		return lipgloss.NewStyle().Background(th.Bg).Foreground(c)
 	}
 
-	// One row is spent on the status line at the bottom.
+	// One row is spent on the status line at the bottom, and another on the
+	// find box while a search is open or active.
 	viewRows := maxi(1, rows-1)
+	showSearch := m.focus == focusLogSearch || m.logSearch != ""
+	if showSearch {
+		viewRows = maxi(1, viewRows-1)
+	}
 
 	// Numbers count up from the newest line, so the gutter width follows
 	// the oldest number on screen rather than the total.
@@ -199,12 +279,15 @@ func (m *Model) logBody(inner, rows int) []string {
 		if d.num > 0 {
 			gutter = fmt.Sprintf("%*d", numW, d.num)
 		}
-		out = append(out, s(th.Border).Render(" "+gutter+" ")+renderLogLine(th, d.text))
+		out = append(out, s(th.Border).Render(" "+gutter+" ")+renderLogLineMatches(th, d.text, m.logSearch))
 	}
 	for len(out) < viewRows {
 		out = append([]string{""}, out...)
 	}
 
+	if showSearch {
+		out = append(out, m.logSearchBox(inner))
+	}
 	out = append(out, m.logStatusLine(inner))
 	return out
 }
@@ -256,6 +339,108 @@ func (m *Model) logScrollBy(delta int) {
 	m.logFollow = m.logScroll == 0
 }
 
+func (m *Model) logSearchMatches() []int {
+	if m.logSearch == "" {
+		return nil
+	}
+	var out []int
+	for i, ln := range m.textLines {
+		if logLineMatches(ln, m.logSearch) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// logWrapped wraps loaded lines and counts display rows below each line.
+func (m *Model) logWrapped() (segs [][]string, below []int, total int) {
+	w := m.logCurrentWidth()
+	n := len(m.textLines)
+	segs, below = make([][]string, n), make([]int, n)
+	for i := n - 1; i >= 0; i-- {
+		segs[i] = wrapLine(m.textLines[i], w)
+		below[i] = total
+		total += len(segs[i])
+	}
+	return segs, below, total
+}
+
+func (m *Model) logMatchRow(segs [][]string, below []int, lineIdx int) int {
+	for j, seg := range segs[lineIdx] {
+		if logLineMatches(seg, m.logSearch) {
+			return below[lineIdx] + len(segs[lineIdx]) - 1 - j
+		}
+	}
+	return below[lineIdx] + len(segs[lineIdx]) - 1
+}
+
+func (m *Model) logSelectMatch(idx int, matches []int, segs [][]string, below []int, total int) {
+	m.logSearchIdx = clamp(idx, 0, len(matches)-1)
+	row := m.logMatchRow(segs, below, matches[m.logSearchIdx])
+	m.logScroll = clamp(row, 0, maxi(0, total-1))
+	m.logFollow = false
+}
+
+// logSearchRefresh jumps to the nearest match, newer on a tie.
+func (m *Model) logSearchRefresh() {
+	m.logSearchIdx = 0
+	matches := m.logSearchMatches()
+	if len(matches) == 0 {
+		return
+	}
+	segs, below, total := m.logWrapped()
+	viewTop := m.logScroll + maxi(1, m.layout().midH-4) - 1
+	bestIdx, bestDist := 0, -1
+	for k, lineIdx := range matches {
+		row := m.logMatchRow(segs, below, lineIdx)
+		dist := max(0, max(m.logScroll-row, row-viewTop))
+		if bestDist < 0 || dist <= bestDist {
+			bestDist, bestIdx = dist, k
+		}
+	}
+	m.logSelectMatch(bestIdx, matches, segs, below, total)
+}
+
+func (m *Model) setLogSearch(query string) {
+	m.logSearch = query
+	m.logSearchIdx = 0
+	m.logFollow = false
+	if query != "" {
+		m.logSearchRefresh()
+	}
+}
+
+func (m *Model) openLogSearch() {
+	m.focus = focusLogSearch
+	m.logFollow = false
+	if n := len(m.logSearchMatches()); n > 0 {
+		m.logSearchIdx = clamp(m.logSearchIdx, 0, n-1)
+	} else {
+		m.logSearchIdx = 0
+	}
+}
+
+func (m *Model) clearLogSearch() {
+	m.logSearch, m.logSearchIdx = "", 0
+	m.focus = focusMain
+}
+
+// stepLogMatch moves to the next (+1, newer) or previous (-1, older) match.
+func (m *Model) stepLogMatch(delta int) {
+	matches := m.logSearchMatches()
+	if len(matches) == 0 {
+		m.logSearchIdx = 0
+		return
+	}
+	cur := clamp(m.logSearchIdx, 0, len(matches)-1)
+	cur = (cur + delta) % len(matches)
+	if cur < 0 {
+		cur += len(matches)
+	}
+	segs, below, total := m.logWrapped()
+	m.logSelectMatch(cur, matches, segs, below, total)
+}
+
 // logControl is a row the Actions pane shows while the log viewer is open,
 // so pausing, resuming and closing it can be found without already knowing
 // that scrolling up pauses the stream.
@@ -270,7 +455,11 @@ func (m *Model) logControls() []logControl {
 	if !m.logFollow {
 		toggle = logControl{id: "follow", key: "end", label: "follow"}
 	}
-	return []logControl{toggle, {id: "close", key: "esc", label: "close logs"}}
+	return []logControl{
+		toggle,
+		{id: "find", key: "f", label: "find"},
+		{id: "close", key: "esc", label: "close logs"},
+	}
 }
 
 // runLogControl does what a clicked log control row says, like its key.
@@ -284,6 +473,8 @@ func (m *Model) runLogControl(id string) {
 	case "follow":
 		m.logScroll = 0
 		m.logFollow = true
+	case "find":
+		m.openLogSearch()
 	case "close":
 		m.backToTable()
 	}
@@ -332,4 +523,35 @@ func (m *Model) logStatusLine(inner int) string {
 		gap = 1
 	}
 	return left + s(th.Bg).Render(spaces(gap)) + s(th.Subtle).Render(right) + s(th.Bg).Render(" ")
+}
+
+// logSearchBox renders the find box: query, cursor, and match position.
+func (m *Model) logSearchBox(inner int) string {
+	th := m.th()
+	s := func(c lipgloss.Color) lipgloss.Style {
+		return lipgloss.NewStyle().Background(th.Bg).Foreground(c)
+	}
+	focused := m.focus == focusLogSearch
+	qCol, curCol := th.Subtle, th.Border
+	if focused {
+		qCol, curCol = th.Fg, th.Accent
+	}
+	count, countCol := "", th.Subtle
+	if matches := m.logSearchMatches(); len(matches) > 0 {
+		idx := clamp(m.logSearchIdx, 0, len(matches)-1)
+		count = fmt.Sprintf("%d/%d", idx+1, len(matches))
+	} else if m.logSearch != "" {
+		count, countCol = "no matches", th.Err
+	}
+	label := " find "
+	avail := maxi(1, inner-lipgloss.Width(label)-lipgloss.Width(count)-2)
+	row := s(th.Accent).Render(label) + s(qCol).Render(trunc(m.logSearch, avail))
+	if focused {
+		row += s(curCol).Render("█")
+	}
+	if count != "" {
+		gap := maxi(1, inner-lipgloss.Width(row)-lipgloss.Width(count)-1)
+		row += s(th.Bg).Render(spaces(gap)) + s(countCol).Render(count)
+	}
+	return padBG(row, inner, th.Bg)
 }

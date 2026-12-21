@@ -16,7 +16,7 @@
 | `ctrl+s`               | toggle copy mode — drag-select inside any pane without clicking                                                               |
 | `/`                    | commands — namespace, context, theme, settings                                                                                |
 | `:`                    | narrowing — search, filter, scale                                                                                             |
-| `f`                    | find: focus the main table's row-search box                                                                                   |
+| `f`                    | find: focus the main table's row-search box, or search the open log viewer                                                    |
 | `ctrl+a`               | show AI unavailable notice (disabled in this build)                                                                          |
 
 ## Movement
@@ -198,13 +198,21 @@ reference in [commands.md](commands.md), and `:aliases` prints it in-app.
 | `↑↓` / wheel   | scroll; going up pauses following                        |
 | `pgup`/`pgdn`  | page; nearing the top loads older entries                |
 | `End` / `G`    | jump to the newest line and resume following             |
-| `esc`          | close                                                    |
+| `f`            | find in the loaded log lines; pauses following           |
+| `n` / `N`      | next / previous match while a search is active           |
+| `esc`          | clear the search, or close when there is no search       |
 
 Newest is line `1` at the bottom, numbers count upward, long lines wrap, and
 level tokens are coloured. While logs are open, the Actions pane lists
-`↑` pause (or `end` follow once paused) and `esc` close logs above the usual
-actions; clicking one does the same as its key, except that pause stops in
-place instead of scrolling a line.
+`↑` pause (or `end` follow once paused), `f` find and `esc` close logs above
+the usual actions; clicking one does the same as its key, except that pause
+stops in place instead of scrolling a line.
+
+Find searches loaded lines only, case-insensitively. While the box has focus,
+typing edits the query, `↑`/`↓` step between matches, `enter` leaves the search
+active, and `esc` clears it without closing logs. After exit, `n`/`N` step
+matches, `f` reopens the search, and `End`/`G` resumes following while keeping
+it active. Matches are highlighted and the box shows position or `no matches`.
 
 ## Overlays
 

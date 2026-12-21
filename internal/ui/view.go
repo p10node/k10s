@@ -483,7 +483,7 @@ func cellColor(th theme.Theme, v string, def lipgloss.Color) lipgloss.Color {
 
 func (m *Model) viewMain(w, h int) Block {
 	th := m.th()
-	focused := m.focus == focusMain || m.focus == focusMainSearch
+	focused := m.focus == focusMain || m.focus == focusMainSearch || m.focus == focusLogSearch
 	inner := w - 2
 
 	zoomPlain := "[ zoom ]"

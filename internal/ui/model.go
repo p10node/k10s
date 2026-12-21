@@ -33,6 +33,7 @@ const (
 	focusMain focusPane = iota
 	focusPrompt
 	focusMainSearch // typing into the table's own row-search box
+	focusLogSearch  // typing into the log viewer's own find box
 	focusList
 
 	// Never focused; retained so the mouse code can name the pane.
@@ -283,14 +284,16 @@ type Model struct {
 
 	// Log viewer state. logScroll counts display rows hidden *below* the
 	// view, so 0 means pinned to the newest line.
-	logScroll  int
-	logFollow  bool
-	logMore    bool // older entries remain on the server
-	logLoading bool // an older-page request is in flight
-	logTail    int  // how many lines have been requested so far
-	logKind    string
-	logNS      string
-	logName    string
+	logScroll    int
+	logFollow    bool
+	logSearch    string // case-insensitive plain-text query over loaded lines
+	logSearchIdx int    // index into matching lines, oldest first
+	logMore      bool   // older entries remain on the server
+	logLoading   bool   // an older-page request is in flight
+	logTail      int    // how many lines have been requested so far
+	logKind      string
+	logNS        string
+	logName      string
 
 	rowMem map[string]int
 
@@ -1068,6 +1071,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.logLoading = false
 		m.logScroll = 0
 		m.logFollow = true
+		m.logSearch, m.logSearchIdx = "", 0
 		m.toast = msg.title
 		m.boundLogs()
 		m.logSession = msg.logSession
@@ -1596,6 +1600,35 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	// log viewer's own find box: plain text over loaded lines, with up/down
+	// stepping between matching lines while the box has focus.
+	if m.focus == focusLogSearch && m.mode == modeLogs {
+		switch key {
+		case "up":
+			m.stepLogMatch(-1)
+			return nil
+		case "down":
+			m.stepLogMatch(1)
+			return nil
+		case "esc":
+			m.clearLogSearch()
+			return nil
+		case "enter":
+			m.focus = focusMain
+			return nil
+		case "backspace":
+			if m.logSearch != "" {
+				rs := []rune(m.logSearch)
+				m.setLogSearch(string(rs[:len(rs)-1]))
+			}
+			return nil
+		}
+		if isTypedText(msg) {
+			m.setLogSearch(m.logSearch + string(msg.Runes))
+		}
+		return nil
+	}
+
 	// With no cluster there is no table to search or act on, so the No
 	// cluster panel's own two keys take precedence over the action hotkeys
 	// they collide with ("r" is Rollout Restart, which has nothing to
@@ -1612,9 +1645,23 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// for the command prompt everywhere, so there is one consistent answer
 	// to "where does slash go".
 	// (The resource list is already type-to-filter and returns earlier, so
-	// this only ever concerns the main table.)
-	if key == "f" && m.focus == focusMain && m.mode == modeTable {
-		m.focus = focusMainSearch
+	// this only ever concerns the main table and the log viewer.)
+	if key == "f" && m.focus == focusMain {
+		switch m.mode {
+		case modeTable:
+			m.focus = focusMainSearch
+			return nil
+		case modeLogs:
+			m.openLogSearch()
+			return nil
+		}
+	}
+	if (key == "n" || key == "N") && m.mode == modeLogs && m.logSearch != "" {
+		if key == "n" {
+			m.stepLogMatch(1)
+		} else {
+			m.stepLogMatch(-1)
+		}
 		return nil
 	}
 
@@ -1664,6 +1711,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.toast = map[bool]string{true: "zoomed", false: "restored"}[m.zoomed]
 	case "esc":
 		switch {
+		case m.mode == modeLogs && m.logSearch != "":
+			m.clearLogSearch() // first esc clears the find, second closes logs
 		case m.mode == modeText || m.mode == modeLogs || m.mode == modeContexts:
 			m.backToTable()
 		case m.zoomed:
@@ -1690,13 +1739,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.move(-1 << 20)
 	case "end", "G":
 		if m.mode == modeLogs {
-			// End is the canonical "resume following" gesture.
+			// End resumes following without clearing an active find query.
 			m.logScroll = 0
 			m.logFollow = true
 			return nil
 		}
 		m.move(1 << 20)
-
 	default:
 		for _, a := range Actions {
 			if a.Key == key {
@@ -1753,9 +1801,8 @@ func (m *Model) focusPaneAt(x, y int) {
 	if !ok || pane != focusMain {
 		return
 	}
-	// Don't yank focus out of the row-search box just because the table it
-	// filters was clicked; they're the same pane from the user's side.
-	if m.focus == focusMainSearch {
+	// Don't yank focus out of a search box when its pane is clicked.
+	if m.focus == focusMainSearch || m.focus == focusLogSearch {
 		return
 	}
 	m.focus = focusMain
@@ -2178,6 +2225,10 @@ func (m *Model) backToTable() {
 	m.logLoading = false
 	m.logCh = nil
 	m.logSession = nil
+	m.logSearch, m.logSearchIdx = "", 0
+	if m.focus == focusLogSearch {
+		m.focus = focusMain
+	}
 	m.viewGen++
 	m.busy = false
 	if m.logStop != nil {
