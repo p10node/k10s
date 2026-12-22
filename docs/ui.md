@@ -376,6 +376,11 @@ focus.
 Zoomed, the resource list is off screen too: `tab` and `shift+tab` step over
 it, and zooming from the list moves focus to the main pane.
 
+A view that was still loading takes focus when it opens, unless you have
+pressed a key or clicked since asking for it. Otherwise the rest of a word you
+are typing in the command box or the resource list would run as action keys.
+While you type in the table's search box, the view waits until you leave it.
+
 Clicking blank space in the centre pane focuses it. **While a popup is open
 the wheel belongs to the popup** — letting it through meant scrolling a
 picker quietly moved the table behind it. The side panes respond to clicks
