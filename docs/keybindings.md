@@ -81,6 +81,12 @@ Resources pane scrolls with the wheel **without changing what is selected**
 — scrolling is looking, not picking, so the main panel stays where you left
 it. The Actions pane does not scroll; it is never taller than its list.
 
+A log, a describe or a command's output takes the keyboard when it opens, but
+only if you waited for it. If you have pressed a key or clicked since asking
+for it, you go on typing in the command box or the resource list while it
+opens. In the table's search box, which it would replace, it opens once you
+leave the box.
+
 ## Resource list (left pane)
 
 `left` from the main pane, or `tab`, focuses it. Any printable key then
