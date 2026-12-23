@@ -23,7 +23,8 @@ opened are searched by object name; kinds not yet loaded match by name only,
 because scanning their objects would mean starting a cluster-wide watch per
 kind. The footer states how many kinds are in that reduced state.
 
-`↑↓` moves, `enter` jumps to the kind (and row), `esc` closes.
+`↑↓` moves, `enter` jumps to the kind (and row), `esc` closes. A row filter
+that hides the row you picked is cleared.
 
 Cmd+K cannot be bound to this — see [keybindings.md](keybindings.md#search).
 

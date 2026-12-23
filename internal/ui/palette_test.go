@@ -84,7 +84,7 @@ func TestPaletteFindsKindsAndObjects(t *testing.T) {
 	}
 	found := false
 	for _, h := range hits {
-		if h.row >= 0 && strings.Contains(h.label, "web-frontend") {
+		if h.id != "" && strings.Contains(h.label, "web-frontend") {
 			found = true
 		}
 	}
@@ -97,7 +97,7 @@ func TestPaletteFindsKindsAndObjects(t *testing.T) {
 	hits = m.paletteHits()
 	kindHit := false
 	for _, h := range hits {
-		if h.row < 0 && h.kind.Key == "deployments" {
+		if h.id == "" && h.kind.Key == "deployments" {
 			kindHit = true
 		}
 	}
@@ -120,7 +120,7 @@ func TestPaletteEnterJumpsToObject(t *testing.T) {
 	// Pick the first object hit.
 	idx := -1
 	for i, h := range hits {
-		if h.row >= 0 {
+		if h.id != "" {
 			idx = i
 			break
 		}
@@ -171,7 +171,7 @@ func TestPaletteSkipsUnloadedKinds(t *testing.T) {
 	m.input.SetValue("web-frontend")
 
 	for _, h := range m.paletteHits() {
-		if h.row >= 0 {
+		if h.id != "" {
 			t.Fatalf("palette scanned rows of an unloaded kind (%q)", h.kind.Key)
 		}
 	}
