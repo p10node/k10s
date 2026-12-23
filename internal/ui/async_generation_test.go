@@ -103,14 +103,14 @@ func TestStaleConfirmationRejected(t *testing.T) {
 }
 func TestStaleTextGenerationCannotReopenPane(t *testing.T) {
 	m := newTestModel(t, mock.New(""))
-	old := m.runFetch("old", func() (string, error) { return "obsolete", nil })
-	current := m.runFetch("new", func() (string, error) { return "current", nil })
+	old := m.runFetch(object{}, "old", func() (string, error) { return "obsolete", nil })
+	current := m.runFetch(object{}, "new", func() (string, error) { return "current", nil })
 	m.Update(current())
 	m.Update(old())
 	if m.textTitle != "new" {
 		t.Fatalf("stale text replaced latest: %q", m.textTitle)
 	}
-	late := m.runFetch("late", func() (string, error) { return "late", nil })
+	late := m.runFetch(object{}, "late", func() (string, error) { return "late", nil })
 	m.backToTable()
 	m.Update(late())
 	if m.mode != modeTable {

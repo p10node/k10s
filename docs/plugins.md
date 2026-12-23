@@ -109,7 +109,8 @@ attached terminal or visible output.
 
 Arguments support the following k9s-compatible variables:
 
-- `$NAME` — selected object name
+- `$NAME` — selected object name; with a log, describe or other view of an
+  object open, that object's
 - `$NAMESPACE` — selected row namespace (including rows in the all-namespaces view)
 - `$CONTEXT` — active kube context; `$CLUSTER` — that context's kubeconfig cluster
 - `$RESOURCE_NAME` — current k10s resource key, such as `pods`

@@ -110,16 +110,19 @@ type Model struct {
 	// lines. Scrolling it never moves the selection — the wheel is for
 	// looking around, and a kind list that reselected as it slid past would
 	// change the whole main panel by accident.
-	listScroll  int
-	rowIdx      int
-	rowScroll   int
-	rowSearch   string // filters rows of the currently displayed table
-	crSelection resourceSelection
+	listScroll int
+	rowIdx     int
+	rowScroll  int
+	rowSearch  string // filters rows of the currently displayed table
+	selection  resourceSelection
+	drawn      table // what the last frame that showed the table had in it
 
 	mode      mainMode
 	textTitle string
 	textLines []string
 	textTop   int
+	// textObject is what the text is about, when that is one object.
+	textObject object
 
 	zoomed  bool
 	confirm *confirmState
@@ -132,6 +135,8 @@ type Model struct {
 	pmode promptMode
 	input textinput.Model
 	toast string
+	// promptObject is what a command typed in the prompt is about.
+	promptObject object
 	// themeWarn survives startup connection toasts so malformed custom
 	// theme files are actually visible on the production NewStartup path.
 	themeWarn string
@@ -208,6 +213,7 @@ type Model struct {
 	shellSess   domain.ShellSession
 	shellTerm   vt.Terminal
 	shellGen    int
+	shellNS     string
 	shellName   string
 	shellScroll int
 
@@ -707,28 +713,43 @@ func (m *Model) filtered() []int {
 // rendering, click targets — goes through this so they never disagree
 // about what's currently showing.
 func (m *Model) tableData() ([]string, [][]string) {
-	if m.curKind().Key == "customresources" {
-		if src, ok := m.src.(domain.CustomResourceSource); ok {
-			return m.customResourceTable(src)
-		}
-	} else {
-		m.crSelection = resourceSelection{}
+	t := m.filteredTable()
+	return t.cols, t.rows
+}
+
+// filteredTable is tableData together with what each row is.
+func (m *Model) filteredTable() table {
+	t := m.fullTable()
+	if m.rowSearch != "" {
+		t.filter(m.rowSearch)
 	}
-	cols, rows := m.src.Rows(m.curKind().Key, m.namespace)
+	m.followSelection(t)
+	return t
+}
+
+// fullTable is the table before the row search, which can hide the object that
+// a view is showing.
+func (m *Model) fullTable() table {
+	t := table{kind: m.curKind().Key, scope: m.namespace}
+	if src, ok := m.src.(domain.CustomResourceSource); ok && t.kind == "customresources" {
+		cols, rows := src.CustomResourceRows(t.scope)
+		t.cols = cols
+		for _, r := range rows {
+			t.rows, t.refs = append(t.rows, r.Cells), append(t.refs, r.Ref)
+		}
+		return t
+	}
+	t.cols, t.rows = m.src.Rows(t.kind, t.scope)
 
 	// The Namespaces table doubles as the namespace switcher, so "all" leads
 	// it as a first-class choice. It is synthesized here rather than in a
 	// backend because it is not a namespace object — it is a view over all
 	// of them. Doing it in tableData keeps rendering, selection and click
 	// targets working from one definition.
-	if m.curKind().Key == "namespaces" {
-		rows = append([][]string{allNamespacesRow(cols)}, rows...)
+	if t.kind == "namespaces" {
+		t.rows = append([][]string{allNamespacesRow(t.cols)}, t.rows...)
 	}
-
-	if m.rowSearch != "" {
-		rows = filterRows(rows, m.rowSearch)
-	}
-	return cols, rows
+	return t
 }
 
 // showNamespaceChooser opens the Namespaces table in the main panel — the
@@ -801,59 +822,39 @@ func rowMatches(row []string, q string) bool {
 	return strings.Contains(strings.ToLower(strings.Join(row, " ")), q)
 }
 
-func filterRows(rows [][]string, q string) [][]string {
-	q = strings.ToLower(q)
-	var out [][]string
-	for _, row := range rows {
-		if rowMatches(row, q) {
-			out = append(out, row)
-		}
-	}
-	return out
-}
-
+// curRow is the table row of the object the keys act on (see target), or nil
+// when that object has none.
 func (m *Model) curRow() []string {
-	_, rows := m.tableData()
-	if m.rowIdx < 0 || m.rowIdx >= len(rows) {
-		return nil
+	o, open := m.viewed()
+	if !open {
+		m.filteredTable() // brings the selection up to date
+		if m.selection.missing {
+			return nil
+		}
+		return m.selection.row
 	}
-	return rows[m.rowIdx]
+	t := m.fullTable()
+	if i := t.find(o, m.rowIdx); i >= 0 {
+		return t.rows[i]
+	}
+	return nil
 }
 
-// curName reads the row's identity column: NAME for everything, OBJECT for
-// events. Looked up by header name (not a fixed index) since :ns all
-// prepends a NAMESPACE column that shifts every other column right.
+// curName is the name of the object the keys act on: its NAME, or for an
+// event the OBJECT it is about.
 func (m *Model) curName() string {
-	row := m.curRow()
-	if len(row) == 0 {
-		return "-"
+	if o, ok := m.target(); ok {
+		return o.name
 	}
-	key := "NAME"
-	if m.curKind().Key == "events" {
-		key = "OBJECT"
-	}
-	cols, _ := m.tableData()
-	for i, c := range cols {
-		if c == key && i < len(row) {
-			return row[i]
-		}
-	}
-	return row[0]
+	return "-"
 }
 
-// curNamespace is the namespace of the currently selected row: the active
-// filter when it names one namespace, or — under :ns all — whatever that
-// row's own NAMESPACE cell says, since rows there span many namespaces.
+// curNamespace is the namespace of the object the keys act on: the active
+// filter when it names one namespace, or — under :ns all — whatever the
+// object's own NAMESPACE cell says, since rows there span many namespaces.
 func (m *Model) curNamespace() string {
-	if m.namespace != domain.AllNamespaces {
-		return m.namespace
-	}
-	row := m.curRow()
-	cols, _ := m.tableData()
-	for i, c := range cols {
-		if c == "NAMESPACE" && i < len(row) {
-			return row[i]
-		}
+	if o, ok := m.target(); ok {
+		return o.ns
 	}
 	return m.namespace
 }
@@ -983,6 +984,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.showText(msg.title, msg.body)
+		m.textObject = msg.object
 		return m, nil
 
 	case actionResultMsg:
@@ -1045,7 +1047,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// does have rather than an error the user can do nothing about.
 			m.toast = "no logs for " + msg.name + " — showing describe"
 			src := m.src
-			return m, m.runFetch("describe "+msg.name, func() (string, error) {
+			o := object{kind: msg.kind, ns: msg.ns, name: msg.name}
+			return m, m.runFetch(o, "describe "+msg.name, func() (string, error) {
 				return src.Describe(msg.kind, msg.ns, msg.name)
 			})
 		}
@@ -1101,7 +1104,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shellGen++
 		m.shellSess = msg.sess
 		m.shellTerm = vt.New(vt.WithSize(msg.cols, msg.rows))
-		m.shellName = msg.name
+		m.shellNS, m.shellName = msg.ns, msg.name
 		m.mode = modeShell
 		m.focus = focusMain
 		m.toast = "shell into " + msg.name + " · " + detachKey + " to detach"
@@ -1284,8 +1287,9 @@ func (m *Model) startBusy(label string) {
 }
 
 // runFetch wraps a blocking read (describe/YAML/logs/top/AI) as an async
-// tea.Cmd so the UI never blocks on network I/O.
-func (m *Model) runFetch(title string, fn func() (string, error)) tea.Cmd {
+// tea.Cmd so the UI never blocks on network I/O. o is what is being read: the
+// keys act on it while the answer is on screen.
+func (m *Model) runFetch(o object, title string, fn func() (string, error)) tea.Cmd {
 	m.backToTable()
 	session, view, release := m.connGen, m.viewGen, m.leaseSource()
 	m.toast = "… " + title
@@ -1293,7 +1297,7 @@ func (m *Model) runFetch(title string, fn func() (string, error)) tea.Cmd {
 	return func() tea.Msg {
 		body, err := fn()
 		release()
-		return textResultMsg{session: session, view: view, title: title, body: body, err: err}
+		return textResultMsg{session: session, view: view, object: o, title: title, body: body, err: err}
 	}
 }
 
@@ -1637,8 +1641,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.togglePromptMode()
-		m.focus = focusPrompt
-		return m.input.Focus()
+		return m.enterPrompt()
 	case "tab":
 		return m.focusNext(1)
 	case "shift+tab":
@@ -1714,7 +1717,6 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 // command prefixes pre-fill so their popup appears immediately; a CLI name
 // pre-fills so typing it starts the command it looks like.
 func (m *Model) openPrompt(key string) tea.Cmd {
-	m.focus = focusPrompt
 	if key != "" {
 		m.input.SetValue(key)
 		if !isCommandPrefix(key[0]) {
@@ -1723,7 +1725,7 @@ func (m *Model) openPrompt(key string) tea.Cmd {
 		}
 	}
 	m.input.CursorEnd()
-	return m.input.Focus()
+	return m.enterPrompt()
 }
 
 // paneAt returns which of the three middle panes contains (x, y), and
@@ -2118,8 +2120,8 @@ func (m *Model) move(delta int) {
 			m.textTop = clamp(m.textTop+delta, 0, maxi(0, len(m.textLines)-(m.layout().midH-2)))
 			return
 		}
-		_, rows := m.tableData()
-		m.rowIdx = clamp(m.rowIdx+delta, 0, maxi(0, len(rows)-1))
+		t := m.filteredTable()
+		m.pick(t, clamp(m.rowIdx+delta, 0, maxi(0, len(t.rows)-1)))
 		m.rowMem[m.curKind().Key] = m.rowIdx
 		m.syncScroll()
 	}
@@ -2187,6 +2189,7 @@ func (m *Model) backToTable() {
 	if m.mode == modeShell {
 		m.closeShell("")
 	}
+	m.promptObject = object{}
 	m.mode = modeTable
 }
 
@@ -2200,9 +2203,8 @@ func (m *Model) fireAction(a Action) tea.Cmd {
 	}
 
 	r := m.curKind()
-	name := m.curName()
-	kind := r.Key
-	ns := m.curNamespace()
+	o, selected := m.target()
+	kind, ns, name := r.Key, o.ns, o.name
 	session := m.connGen
 
 	if !r.Can(a.ID) {
@@ -2213,7 +2215,7 @@ func (m *Model) fireAction(a Action) tea.Cmd {
 		m.toast = "✗ read-only mode: " + a.Label + " is off"
 		return nil
 	}
-	if _, rows := m.tableData(); len(rows) == 0 {
+	if !selected {
 		m.toast = "✗ nothing selected"
 		return nil
 	}
@@ -2225,11 +2227,11 @@ func (m *Model) fireAction(a Action) tea.Cmd {
 
 	switch a.ID {
 	case domain.ADescribe:
-		return m.runFetch("describe "+r.Short+"/"+name, func() (string, error) {
+		return m.runFetch(o, "describe "+r.Short+"/"+name, func() (string, error) {
 			return src.Describe(kind, ns, name)
 		})
 	case domain.AYAML:
-		return m.runFetch("yaml "+r.Short+"/"+name, func() (string, error) {
+		return m.runFetch(o, "yaml "+r.Short+"/"+name, func() (string, error) {
 			return src.YAML(kind, ns, name)
 		})
 	case domain.ALogs:
@@ -2283,16 +2285,17 @@ func (m *Model) fireAction(a Action) tea.Cmd {
 				}
 			}
 		}
-		m.focus = focusPrompt
 		m.pmode = promptCmd
 		m.input.SetValue(":scale " + total)
 		m.input.CursorEnd()
-		return m.input.Focus()
+		focus := m.enterPrompt()
+		m.promptObject = o // also when the box had the keyboard already
+		return focus
 	case domain.ATop:
 		if kind == "nodes" {
-			return m.runFetch("top no/"+name, func() (string, error) { return src.TopNode(name) })
+			return m.runFetch(o, "top no/"+name, func() (string, error) { return src.TopNode(name) })
 		}
-		return m.runFetch("top po/"+name, func() (string, error) { return src.TopPod(ns, name) })
+		return m.runFetch(o, "top po/"+name, func() (string, error) { return src.TopPod(ns, name) })
 	case domain.ACordon:
 		cordoned := strings.Contains(rowStatus(m), "SchedulingDisabled")
 		disable := !cordoned
@@ -2327,7 +2330,8 @@ func (m *Model) fireAction(a Action) tea.Cmd {
 	return nil
 }
 
-// rowStatus reads the STATUS cell of the current row (nodes kind), if any.
+// rowStatus reads the STATUS cell of the current object's row (nodes kind),
+// if any.
 func rowStatus(m *Model) string {
 	row := m.curRow()
 	cols, _ := m.tableData()
@@ -2472,17 +2476,15 @@ func (m *Model) startPortForward(kind, ns, name string) tea.Cmd {
 }
 
 func (m *Model) startEdit(kind, ns, name string) tea.Cmd {
+	src, err := m.selectedActionSource(kind) // while the view it may be of is still open
+	if err != nil {
+		m.toast = "✗ " + err.Error()
+		return nil
+	}
 	m.backToTable()
 	session, view, release := m.connGen, m.viewGen, m.leaseSource()
 	m.toast = "… opening $EDITOR for " + name
 	m.startBusy("opening $EDITOR")
-	src, err := m.selectedActionSource(kind)
-	if err != nil {
-		m.busy = false
-		release()
-		m.toast = "✗ " + err.Error()
-		return nil
-	}
 	return func() tea.Msg {
 		defer release()
 		body, err := src.YAML(kind, ns, name)
@@ -2509,7 +2511,7 @@ func (m *Model) showText(title, body string) {
 		m.logStop = nil
 	}
 	m.mode = modeText
-	m.textTitle = title
+	m.textTitle, m.textObject = title, object{}
 	m.textLines = strings.Split(body, "\n")
 	m.textTop = 0
 	m.focus = focusMain
@@ -2631,11 +2633,15 @@ func (m *Model) runSlash(cmd string) tea.Cmd {
 			m.closePrompt()
 			return nil
 		}
-		kind, ns, rname := m.curKind().Key, m.curNamespace(), m.curName()
+		o, selected := m.promptTarget()
 		src := m.src
 		m.closePrompt()
-		return m.runAction(fmt.Sprintf("✓ %s scaled to %d", rname, n), func() error {
-			_, err := src.Scale(kind, ns, rname, n)
+		if !selected {
+			m.toast = "✗ nothing selected"
+			return nil
+		}
+		return m.runAction(fmt.Sprintf("✓ %s scaled to %d", o.name, n), func() error {
+			_, err := src.Scale(o.kind, o.ns, o.name, n)
 			return err
 		})
 	case ":search":
@@ -2996,11 +3002,11 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if zone.Get("prompt").InBounds(msg) {
-		m.focus = focusPrompt
+		focus := m.enterPrompt()
 		if pane, rect, ok := m.selPaneAt(msg.X, msg.Y); ok && pane == selPanePrompt {
 			m.beginTextSel(pane, rect, msg.X, msg.Y)
 		}
-		return m.input.Focus()
+		return focus
 	}
 	if zone.Get("tablesearch").InBounds(msg) {
 		if m.mode == modeTable {
@@ -3033,11 +3039,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	}
 
 	if m.mode == modeTable {
-		_, curRows := m.tableData()
-		for i := range curRows {
+		for i := range m.drawn.rows {
 			if zone.Get(fmt.Sprintf("row:%d", i)).InBounds(msg) {
 				m.focus = focusMain
-				m.rowIdx = i
+				m.pick(m.drawn, i)
 				m.rowMem[m.curKind().Key] = i
 
 				// A second click on the same row within the double-click window

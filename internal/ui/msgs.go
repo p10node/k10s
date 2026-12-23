@@ -33,6 +33,7 @@ type tickMsg struct{}
 // textResultMsg lands after an async describe/YAML/logs/top/AI fetch.
 type textResultMsg struct {
 	session, view int
+	object        object // what the text is about, when that is one object
 	title         string
 	body          string
 	err           error

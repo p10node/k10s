@@ -685,7 +685,7 @@ func (m *Model) tableBody(inner, rows int) []string {
 		return lipgloss.NewStyle().Background(th.Bg).Foreground(c)
 	}
 	const gap = 2
-	cols, allRows := m.tableData()
+	cols, allRows := m.drawnTable()
 
 	// Left gutter: selection marker + a dim 1-based row number, so rows can
 	// be referred to ("the 12th one") and position is obvious while
