@@ -171,6 +171,7 @@ type Model struct {
 	// palette: the global "search everything" box (ctrl+p).
 	palOpen bool
 	palIdx  int
+	palHits []paletteHit // as the last frame showed them
 
 	// context picker, opened by :ctx.
 	ctxIdx    int
@@ -1780,7 +1781,7 @@ func (m *Model) scrollModal(delta int) {
 		m.previewTheme()
 
 	case m.palOpen:
-		if hits := m.paletteHits(); len(hits) > 0 {
+		if hits := m.shownHits(); len(hits) > 0 {
 			m.palIdx = clamp(m.palIdx+delta, 0, len(hits)-1)
 		}
 
@@ -2912,10 +2913,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	}
 
 	if m.palOpen {
-		for i := range m.paletteHits() {
+		for i, h := range m.shownHits() {
 			if zone.Get(fmt.Sprintf("pal:%d", i)).InBounds(msg) {
-				m.palIdx = i
-				m.gotoHit(m.paletteHits()[i])
+				m.gotoHit(h)
 				return nil
 			}
 		}
