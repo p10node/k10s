@@ -75,7 +75,7 @@ func (m *Model) replaceSource(src domain.Source) {
 	// Accepting the new backend is a second invalidation boundary.
 	m.invalidateSession()
 	m.connGen++
-	m.crSelection = resourceSelection{}
+	m.selection = resourceSelection{} // the new cluster can have one of the same name
 	m.installSource(src)
 }
 

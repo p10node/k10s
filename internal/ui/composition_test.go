@@ -50,7 +50,7 @@ func TestSourceAcceptanceInvalidatesInterimRequests(t *testing.T) {
 	a.next = mock.New("")
 	m := newTestModel(t, a)
 	switching := m.switchContextCmd("B")
-	interim := m.runFetch("old backend", func() (string, error) { return "must not appear", nil })
+	interim := m.runFetch(object{}, "old backend", func() (string, error) { return "must not appear", nil })
 	m.Update(switching())
 	m.Update(interim())
 	if m.mode == modeText {
