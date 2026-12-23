@@ -220,6 +220,10 @@ Opened with `l`, `enter` or a double-click on anything that has logs.
 - **Level tokens are coloured** (`ERROR`/`FATAL` red, `WARN` amber, `INFO`
   green, `DEBUG` dim) and the leading timestamp is dimmed; the message itself
   stays in the normal foreground, because that is what you actually read.
+- **Find** (`f`) searches the loaded lines, as they show on screen, and
+  highlights the matches; the current one has the selection colours. The log
+  pauses once there is a match. The view stays put when the match is already
+  on screen, and otherwise puts it in the middle, so the lines after it show.
 
 Kinds with no logs of their own fall back to **describe** rather than
 reporting an error — there is nothing the user could do about "this kind has
@@ -272,7 +276,7 @@ losing a working session because another cluster is down helps nobody.
 
 ## Search boxes
 
-Neither pane keeps a search box on screen permanently:
+No pane keeps a search box on screen permanently:
 
 - **Resources pane** — no box at all. It is type-to-filter, and the filter
   state lives in the title/tag.
@@ -280,6 +284,8 @@ Neither pane keeps a search box on screen permanently:
   or holding a filter), so a table normally gets the full panel height. Open
   it with `f` — advertised as a `[ f to search ]` tag beside `[ zoom ]` — and
   the active filter also shows in the panel title.
+- **Log viewer** — the find box takes one row above the status line, under the
+  same rule: while it is focused or holds a query. `f` opens it.
 
 ## Actions pane (right)
 
@@ -288,7 +294,8 @@ that apply to the selected kind** — no dimmed rows. Risky actions (Drain,
 Delete) sit below a rule and are drawn in the error color. With no cluster
 it lists nothing at all — see [No cluster](#no-cluster). While the
 [log viewer](#log-viewer) is open, its own keys come first: `↑` pause, or
-`end` follow once paused, and `esc` close logs.
+`end` follow once paused, `f` find, and `esc` close logs, or clear find while a
+search is on.
 
 Notable behavior:
 
