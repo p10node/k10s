@@ -10,13 +10,13 @@
 | `←` / `→`              | focus resource list (from the main pane) / main pane (from the list)                                                          |
 | `enter` / double-click | open the selected item — logs if it has them, else describe. On the Namespaces table it switches namespace and shows its pods |
 | `z`                    | zoom / restore main pane                                                                                                      |
-| `esc`                  | clear text selection → close text view → restore zoom, in that order                                                          |
+| `esc`                  | clear text selection → clear a log search → close text view → restore zoom, in that order                                     |
 | `T` / `ctrl+t`         | next / previous theme                                                                                                         |
 | `ctrl+p`               | **search everything** — kinds and objects in one box                                                                          |
 | `ctrl+s`               | toggle copy mode — drag-select inside any pane without clicking                                                               |
 | `/`                    | commands — namespace, context, theme, settings                                                                                |
 | `:`                    | narrowing — search, filter, scale                                                                                             |
-| `f`                    | find: focus the main table's row-search box                                                                                   |
+| `f`                    | find: focus the main table's row-search box, or search the open log viewer                                                    |
 | `ctrl+a`               | show AI unavailable notice (disabled in this build)                                                                          |
 
 ## Movement
@@ -43,12 +43,13 @@ pausing row clicks and action buttons.
 
 ## Search
 
-Three different boxes, deliberately distinct:
+Four different boxes, deliberately distinct:
 
 | Scope                  | How to open                  | What it searches                     |
 |------------------------|------------------------------|--------------------------------------|
 | Everything             | `ctrl+p`                     | resource kinds + objects (see below) |
 | Rows of the open table | `f`, or `:filter <term>`     | every column of every visible row    |
+| The open log           | `f`                          | the loaded lines, as shown on screen |
 | The resource list      | just type while it's focused | kind name / short name / group       |
 
 **`ctrl+p` scope caveat:** kinds you have already opened are searched by
@@ -198,13 +199,25 @@ reference in [commands.md](commands.md), and `:aliases` prints it in-app.
 | `↑↓` / wheel   | scroll; going up pauses following                        |
 | `pgup`/`pgdn`  | page; nearing the top loads older entries                |
 | `End` / `G`    | jump to the newest line and resume following             |
-| `esc`          | close                                                    |
+| `f`            | find in the loaded log lines; pauses on a match          |
+| `n` / `N`      | next / previous match while a search is active           |
+| `esc`          | clear the search, or close when there is no search       |
 
 Newest is line `1` at the bottom, numbers count upward, long lines wrap, and
 level tokens are coloured. While logs are open, the Actions pane lists
-`↑` pause (or `end` follow once paused) and `esc` close logs above the usual
-actions; clicking one does the same as its key, except that pause stops in
-place instead of scrolling a line.
+`↑` pause (or `end` follow once paused), `f` find and `esc` close logs (clear
+find while a search is on) above the usual actions; clicking one does the same as its key, except that pause
+stops in place instead of scrolling a line.
+
+Find searches the loaded lines only, case-insensitively, as they show on
+screen. The log keeps following until there is a match to stop at. While the
+box has focus, typing edits the query, `↑`/`↓` step between matching lines,
+`enter` leaves the search active, and `esc` clears it without closing logs.
+`tab`, `shift+tab`, `pgup`/`pgdn`, `end`, `ctrl+p`, `ctrl+s`, `ctrl+z` and
+plugin keys keep working. After exit, `n`/`N` step between matches, `f` or a
+click on the box reopens it, and `End`/`G` resumes following while keeping the
+search active. The box shows the position of the current match, or how many
+lines had none.
 
 ## Overlays
 

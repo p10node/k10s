@@ -280,7 +280,7 @@ The short version - the [full reference is here](docs/keybindings.md).
 | `left` / `right`                       | resource list / main pane                            |
 | `↑↓` · `pgup/pgdn` · `g`/`G`           | move · page · first/last                             |
 | type (Resources focused)               | instant kind filter · `esc` clears                   |
-| `f`                                    | find: search every column of the open table          |
+| `f`                                    | find: search the open table, or the open log         |
 | `ctrl+p`                               | **search everything** - kinds and objects in one box |
 | `enter` / double-click                 | open it: logs if it has them, else describe          |
 | `z`                                    | zoom / restore the centre pane                       |

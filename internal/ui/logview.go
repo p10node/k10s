@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -153,8 +154,12 @@ func (m *Model) logBody(inner, rows int) []string {
 		return lipgloss.NewStyle().Background(th.Bg).Foreground(c)
 	}
 
-	// One row is spent on the status line at the bottom.
+	// One row is spent on the status line at the bottom, and another on the
+	// find box while a search is open or active.
 	viewRows := maxi(1, rows-1)
+	if m.logSearching() {
+		viewRows = maxi(1, viewRows-1)
+	}
 
 	// Numbers count up from the newest line, so the gutter width follows
 	// the oldest number on screen rather than the total.
@@ -165,8 +170,10 @@ func (m *Model) logBody(inner, rows int) []string {
 	// line can occupy several rows, so the window has to be filled from the
 	// bottom to keep the newest line pinned to the last row.
 	type drow struct {
-		num  int    // bottom-relative log-line number, 0 for continuations
-		text string // one wrapped segment
+		num     int       // bottom-relative log-line number, 0 for continuations
+		text    string    // one wrapped segment
+		marks   []logMark // the search matches on this row
+		current bool      // they belong to the current match
 	}
 	var stack []drow
 
@@ -174,6 +181,11 @@ func (m *Model) logBody(inner, rows int) []string {
 	for i := len(m.textLines) - 1; i >= 0 && len(stack) < viewRows+skip; i-- {
 		segs := wrapLine(m.textLines[i], textW)
 		num := len(m.textLines) - i
+		var marks []logMark
+		hit, ok := slices.BinarySearch(m.logHits, i)
+		if ok && len(stack)+len(segs) > skip {
+			marks = logMarks(m.textLines[i], segs, strings.ToLower(m.logSearch))
+		}
 		// Segments belong to one line; emit them bottom-up so the first
 		// segment (carrying the number) ends up on top.
 		for j := len(segs) - 1; j >= 0; j-- {
@@ -181,7 +193,13 @@ func (m *Model) logBody(inner, rows int) []string {
 			if j == 0 {
 				n = num
 			}
-			stack = append(stack, drow{num: n, text: segs[j]})
+			d := drow{num: n, text: segs[j], current: hit == m.logSearchIdx}
+			k := len(marks)
+			for k > 0 && marks[k-1].row == j {
+				k--
+			}
+			d.marks, marks = marks[k:], marks[:k]
+			stack = append(stack, d)
 		}
 	}
 	if skip > len(stack) {
@@ -192,6 +210,8 @@ func (m *Model) logBody(inner, rows int) []string {
 		stack = stack[:viewRows]
 	}
 
+	current := lipgloss.NewStyle().Background(th.SelBg).Foreground(th.SelFg).Bold(true)
+	other := s(th.Fg).Background(th.Border)
 	out := make([]string, 0, rows)
 	for i := len(stack) - 1; i >= 0; i-- {
 		d := stack[i]
@@ -199,12 +219,21 @@ func (m *Model) logBody(inner, rows int) []string {
 		if d.num > 0 {
 			gutter = fmt.Sprintf("%*d", numW, d.num)
 		}
-		out = append(out, s(th.Border).Render(" "+gutter+" ")+renderLogLine(th, d.text))
+		text := renderLogLine(th, d.text)
+		if d.current {
+			text = highlightMarks(text, d.marks, current)
+		} else {
+			text = highlightMarks(text, d.marks, other)
+		}
+		out = append(out, s(th.Border).Render(" "+gutter+" ")+text)
 	}
 	for len(out) < viewRows {
 		out = append([]string{""}, out...)
 	}
 
+	if m.logSearching() {
+		out = append(out, m.logSearchBox(inner))
+	}
 	out = append(out, m.logStatusLine(inner))
 	return out
 }
@@ -254,6 +283,13 @@ func (m *Model) logScrollBy(delta int) {
 	m.logScroll = clamp(m.logScroll+delta, 0, maxScroll)
 	// Pinned to the bottom means following; anywhere else means paused.
 	m.logFollow = m.logScroll == 0
+	m.logMoved()
+}
+
+// logResume goes back to the newest line and follows it. A search stays on.
+func (m *Model) logResume() {
+	m.logScroll, m.logFollow = 0, true
+	m.logMoved()
 }
 
 // logControl is a row the Actions pane shows while the log viewer is open,
@@ -270,7 +306,15 @@ func (m *Model) logControls() []logControl {
 	if !m.logFollow {
 		toggle = logControl{id: "follow", key: "end", label: "follow"}
 	}
-	return []logControl{toggle, {id: "close", key: "esc", label: "close logs"}}
+	esc := "close logs"
+	if m.logSearching() {
+		esc = "clear find"
+	}
+	return []logControl{
+		toggle,
+		{id: "find", key: "f", label: "find"},
+		{id: "close", key: "esc", label: esc},
+	}
 }
 
 // runLogControl does what a clicked log control row says, like its key.
@@ -281,11 +325,17 @@ func (m *Model) runLogControl(id string) {
 		// like ↑ does. Lines arriving below grow the offset as for any
 		// paused view, so what is on screen stays put.
 		m.logFollow = false
+		m.logMoved()
 	case "follow":
-		m.logScroll = 0
-		m.logFollow = true
+		m.logResume()
+	case "find":
+		m.openLogSearch()
 	case "close":
-		m.backToTable()
+		if m.logSearching() {
+			m.clearLogSearch()
+		} else {
+			m.backToTable()
+		}
 	}
 }
 

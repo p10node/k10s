@@ -278,6 +278,12 @@ func Help() string {
                         pane switching and ctrl-shortcuts still work
     rows are numbered down the left gutter and sorted A→Z by default
 
+  LOGS (main pane, logs open)
+    f                   find in the loaded lines; pauses on a match
+    (while searching)   type to search · ↑↓ step · enter keeps it on · esc clears
+    n / N               next / previous match, after enter
+    end                 back to the newest line, following
+
   ACTIONS (main pane focused)
     enter / double-click  open the item: logs if it has them, else describe
                           on the Namespaces table, switches to that namespace
@@ -294,7 +300,7 @@ func Help() string {
     e edit (opens $EDITOR on live YAML) · m top (metrics-server)
     o cordon/uncordon · u drain (nodes only)
     the pane lists only the actions that apply to the selected kind;
-      with logs open it also lists ↑ pause / end follow and esc close
+      with logs open it also lists ↑ pause / end follow, f find and esc
     D delete (confirm dialog)
     plugins             plugins.yaml shortcuts appear in the same pane;
                         built-in keys win unless override: true
