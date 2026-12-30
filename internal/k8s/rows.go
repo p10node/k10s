@@ -1304,11 +1304,13 @@ func (s *Store) storageClassRows() [][]string {
 		if sc.VolumeBindingMode != nil {
 			binding = string(*sc.VolumeBindingMode)
 		}
-		name := sc.Name
+		// Its own column, not kubectl's "gp3 (default)": every action takes
+		// the NAME cell as the object's name.
+		isDefault := "-"
 		if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
-			name += " (default)"
+			isDefault = "true"
 		}
-		out = append(out, []string{name, sc.Provisioner, reclaim, binding, age(sc.CreationTimestamp.Time)})
+		out = append(out, []string{sc.Name, isDefault, sc.Provisioner, reclaim, binding, age(sc.CreationTimestamp.Time)})
 	}
 	sortRows(out, 0)
 	return out
