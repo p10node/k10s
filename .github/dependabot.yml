@@ -41,6 +41,25 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      # Patches only for the rest of the group: v0.38 requires Go 1.27, and
+      # test.yml still covers Go 1.26 (#71). Remove these five entries in the
+      # pull request that drops Go 1.26 there. They are listed by name because
+      # "k8s.io/*" would also hold back klog, which has its own versions.
+      - dependency-name: "k8s.io/apiextensions-apiserver"
+        update-types:
+          - "version-update:semver-minor"
+      - dependency-name: "k8s.io/apimachinery"
+        update-types:
+          - "version-update:semver-minor"
+      - dependency-name: "k8s.io/client-go"
+        update-types:
+          - "version-update:semver-minor"
+      - dependency-name: "k8s.io/kubectl"
+        update-types:
+          - "version-update:semver-minor"
+      - dependency-name: "k8s.io/metrics"
+        update-types:
+          - "version-update:semver-minor"
     groups:
       # client-go and the other k8s.io modules are released together and
       # have to move together.
