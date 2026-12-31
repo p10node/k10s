@@ -138,7 +138,8 @@ nothing greyed out.
 
 Confirm modals: `enter`/`y` confirm · `esc`/`n` cancel.
 
-A kind with no logs falls back to **describe** instead of erroring.
+A kind with no logs falls back to **describe** instead of erroring. On an
+event, describe opens the object the event is about.
 
 ## No cluster
 

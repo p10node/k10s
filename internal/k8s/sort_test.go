@@ -1,11 +1,14 @@
 package k8s
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/p10node/k10s/internal/domain"
 )
@@ -115,6 +118,30 @@ func TestEventsStayNewestFirst(t *testing.T) {
 		if rows[i][objIdx] != w {
 			t.Fatalf("events not newest-first: got %v at %d, want %v (rows=%v)",
 				rows[i][objIdx], i, w, rows)
+		}
+	}
+}
+
+// Events of the same second must not trade places between two reads, or an
+// action runs on another event than the highlighted one.
+func TestEventsOfTheSameSecondKeepTheirOrder(t *testing.T) {
+	ts := metav1.NewTime(time.Now().Truncate(time.Second))
+	var objs []runtime.Object
+	for i := range 20 {
+		name := fmt.Sprintf("web-%d", i)
+		objs = append(objs, &corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: "default"},
+			LastTimestamp:  ts,
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: name},
+		})
+	}
+	s := newTestStore(t, objs...)
+	syncKinds(t, s, kEvents)
+
+	_, first := s.Rows("events", "default")
+	for range 5 {
+		if _, again := s.Rows("events", "default"); !reflect.DeepEqual(first, again) {
+			t.Fatalf("event rows moved between two reads:\n%v\n%v", first, again)
 		}
 	}
 }
