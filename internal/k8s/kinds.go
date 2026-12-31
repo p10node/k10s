@@ -54,7 +54,7 @@ var builtinKinds = []domain.Kind{
 	{Key: "pvs", Name: "PVs", Short: "pv", Group: "Storage", Namespaced: false,
 		Cols: []string{"NAME", "CAPACITY", "ACCESS", "RECLAIM", "STATUS", "CLAIM", "STORAGECLASS", "AGE"}, Allowed: basicActions},
 	{Key: "storageclasses", Name: "StorageClasses", Short: "sc", Group: "Storage", Namespaced: false,
-		Cols: []string{"NAME", "PROVISIONER", "RECLAIM", "BINDING", "AGE"}, Allowed: basicActions},
+		Cols: []string{"NAME", "DEFAULT", "PROVISIONER", "RECLAIM", "BINDING", "AGE"}, Allowed: basicActions},
 	{Key: "serviceaccounts", Name: "ServiceAccounts", Short: "sa", Group: "RBAC", Namespaced: true,
 		Cols: []string{"NAME", "SECRETS", "AGE"}, Allowed: basicActions},
 	{Key: "roles", Name: "Roles", Short: "role", Group: "RBAC", Namespaced: true,

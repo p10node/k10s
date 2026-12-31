@@ -1,6 +1,8 @@
 package k8s
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -177,6 +179,29 @@ func TestNewKindsRenderRowsAndCounts(t *testing.T) {
 		if n := s.RowCount(key, domain.AllNamespaces); n != 1 {
 			t.Errorf("RowCount(%q) = %d, want 1", key, n)
 		}
+	}
+}
+
+// Actions take the NAME cell as the object's name, so the default class must
+// keep its own name and carry the default mark in another column.
+func TestDefaultStorageClassKeepsItsName(t *testing.T) {
+	plain := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "gp2"}, Provisioner: "kubernetes.io/aws-ebs"}
+	s := newTestStore(t, append(fixtures(), plain)...)
+	syncKinds(t, s, kStorageCls)
+
+	cols, rows := s.Rows("storageclasses", "")
+	marks := map[string]string{}
+	for _, row := range rows {
+		name := row[slices.Index(cols, "NAME")]
+		if _, err := s.YAML("storageclasses", "", name); err != nil {
+			t.Errorf("YAML of the row named %q: %v", name, err)
+		}
+		if i := slices.Index(cols, "DEFAULT"); i >= 0 {
+			marks[name] = row[i]
+		}
+	}
+	if want := map[string]string{"gp2": "-", "gp3": "true"}; !maps.Equal(marks, want) {
+		t.Errorf("DEFAULT by name = %v, want %v", marks, want)
 	}
 }
 
