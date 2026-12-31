@@ -39,6 +39,10 @@ both, so every pull request asks the other one for a review.
   go run golang.org/x/vuln/cmd/govulncheck@latest ./...
   ```
 
+  The `k8s.io` modules get patches only while CI covers Go 1.26, because
+  v0.38 requires Go 1.27. The pull request that drops Go 1.26 also removes
+  that rule from `.github/dependabot.yml`.
+
 ## CI
 
 `.github/workflows/test.yml` runs `gofmt`, `go vet`, `go test` and
