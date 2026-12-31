@@ -300,11 +300,11 @@ var resourceFixtures = []resourceDef{
 	},
 	{
 		Kind: domain.Kind{Key: "storageclasses", Name: "StorageClasses", Short: "sc", Group: "Storage", Namespaced: false,
-			Cols: []string{"NAME", "PROVISIONER", "RECLAIM", "BINDING", "AGE"}, Allowed: basicActions},
+			Cols: []string{"NAME", "DEFAULT", "PROVISIONER", "RECLAIM", "BINDING", "AGE"}, Allowed: basicActions},
 		Rows: [][]string{
-			{"gp3 (default)", "ebs.csi.aws.com", "Delete", "WaitForFirstConsumer", "180d"},
-			{"gp2", "kubernetes.io/aws-ebs", "Delete", "Immediate", "180d"},
-			{"efs-sc", "efs.csi.aws.com", "Retain", "Immediate", "128d"},
+			{"gp3", "true", "ebs.csi.aws.com", "Delete", "WaitForFirstConsumer", "180d"},
+			{"gp2", "-", "kubernetes.io/aws-ebs", "Delete", "Immediate", "180d"},
+			{"efs-sc", "-", "efs.csi.aws.com", "Retain", "Immediate", "128d"},
 		},
 	},
 	{
