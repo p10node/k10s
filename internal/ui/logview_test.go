@@ -587,7 +587,7 @@ func TestActionsPaneListsLogControls(t *testing.T) {
 
 	openLogs(t, m)
 	pane := stripANSI(m.viewActions(30, 30).String())
-	for _, want := range []string{"[↑] pause", "[esc] close logs", "Describe"} {
+	for _, want := range []string{"[↑] pause", "[f] find", "[esc] close logs", "Describe"} {
 		if !strings.Contains(pane, want) {
 			t.Errorf("pane is missing %q while following:\n%s", want, pane)
 		}

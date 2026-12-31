@@ -31,6 +31,7 @@ internal/ui/
   ctxpicker.go          context chooser, in the main panel
   settings.go/_view.go  the settings dialog (CLI name, AI, update check)
   logview.go            the log viewer
+  log_search.go         its find box
   shell.go              the in-panel interactive shell (exec)
   loading.go            spinner / indeterminate progress
 ```
@@ -134,7 +135,7 @@ chain synchronously without a real event loop.
 
 Every clickable element is a named zone: `res:<i>`, `row:<i>`, `act:<id>`,
 `zoom`, `close`, `theme`, `nsfield`, `prompt`, `aimode`, `tablesearch`,
-`sug:<i>`, `pal:<i>`, `grp:<i>`, `thm:<i>`, `cf:ok`/`cf:no`,
+`logsearch`, `log:<id>`, `sug:<i>`, `pal:<i>`, `grp:<i>`, `thm:<i>`, `cf:ok`/`cf:no`,
 `set:<i>`. `handleMouse` checks overlay zones first (confirm → settings →
 theme → palette → suggestions), then chrome, then lists.
 
@@ -158,4 +159,6 @@ selection — the only way to copy text out of a mouse-capturing TUI.
 7. resource list focused → type-to-filter
 8. main-pane row search → type-to-filter, but `globalShortcut` first so
    pane switching and ctrl-shortcuts still work while typing
-9. global keys, then action hotkeys
+9. log viewer's find box → typed text edits the query, then the same shortcuts
+   as the row search
+10. global keys, then action hotkeys

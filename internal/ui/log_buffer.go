@@ -37,11 +37,14 @@ func (m *Model) boundLogs() {
 	if start > 0 {
 		m.textLines = slices.Clone(m.textLines[start:])
 		m.logMore = false
+		m.logDropHits(start)
 		// Dropped lines shrink the wrapped-row count, so clamp the offset.
 		// Only then: re-wrapping every retained line per incoming line is
 		// too costly while the view is paused on a busy pod.
-		if m.logScroll > 0 {
-			m.logScroll = min(m.logScroll, m.logTotalRows())
+		if m.logScroll > 0 || m.logFrom.scroll > 0 {
+			total := m.logTotalRows()
+			m.logScroll = min(m.logScroll, total)
+			m.logFrom.scroll = min(m.logFrom.scroll, total)
 		}
 	}
 	if len(m.textLines) >= maxLines || used >= maxBytes {

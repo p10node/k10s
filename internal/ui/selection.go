@@ -105,7 +105,10 @@ func (m *Model) selRectFor(pane selPane) (selRect, bool) {
 				}
 			case modeLogs:
 				if r.y1 > r.y0 {
-					r.y1--
+					r.y1-- // the status line
+				}
+				if m.logSearching() && r.y1 > r.y0 {
+					r.y1-- // the find box
 				}
 				gutter := m.logGutterWidth() + 2
 				if r.x0+gutter <= r.x1 {

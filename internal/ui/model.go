@@ -33,6 +33,7 @@ const (
 	focusMain focusPane = iota
 	focusPrompt
 	focusMainSearch // typing into the table's own row-search box
+	focusLogSearch  // typing into the log viewer's own find box
 	focusList
 
 	// Never focused; retained so the mouse code can name the pane.
@@ -285,14 +286,18 @@ type Model struct {
 
 	// Log viewer state. logScroll counts display rows hidden *below* the
 	// view, so 0 means pinned to the newest line.
-	logScroll  int
-	logFollow  bool
-	logMore    bool // older entries remain on the server
-	logLoading bool // an older-page request is in flight
-	logTail    int  // how many lines have been requested so far
-	logKind    string
-	logNS      string
-	logName    string
+	logScroll    int
+	logFollow    bool
+	logSearch    string  // case-insensitive plain-text query over loaded lines
+	logHits      []int   // indexes of the lines that match it, oldest first
+	logSearchIdx int     // the current match in logHits, -1 for none
+	logFrom      logView // the view typing searches from
+	logMore      bool    // older entries remain on the server
+	logLoading   bool    // an older-page request is in flight
+	logTail      int     // how many lines have been requested so far
+	logKind      string
+	logNS        string
+	logName      string
 
 	rowMem map[string]int
 
@@ -1068,8 +1073,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.logMore = msg.more
 		m.logTail = logInitial
 		m.logLoading = false
-		m.logScroll = 0
-		m.logFollow = true
+		m.logResume()
+		m.clearLogSearch()
 		m.toast = msg.title
 		m.boundLogs()
 		m.logSession = msg.logSession
@@ -1153,7 +1158,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !overlap {
 			m.toast = "log history has no unambiguous overlap; reopen logs to refresh"
 		}
+		// Older lines only add matches before the current one.
+		newer := len(m.logHits) - m.logSearchIdx
+		m.logHits = nil
 		m.boundLogs()
+		m.logHits = m.logScan(0)
+		if m.logSearchIdx >= 0 {
+			m.logSearchIdx = max(-1, len(m.logHits)-newer)
+		}
 		return m, nil
 
 	case logLineMsg:
@@ -1161,7 +1173,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // stale stream, user moved on
 		}
 		if !msg.ok {
-			m.textLines = append(m.textLines, "── stream closed")
+			m.textLines = append(m.textLines, logClosedLine)
 			m.boundLogs()
 			return m, nil
 		}
@@ -1178,9 +1190,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// every row it takes — pushing by one per line was what made a
 		// paused view still creep upwards.
 		if !m.logFollow {
-			m.logScroll += m.logRows(msg.line)
+			rows := m.logRows(msg.line)
+			m.logScroll += rows
+			m.logFrom.scroll += rows
 		}
 		m.boundLogs()
+		m.logHits = append(m.logHits, m.logScan(len(m.textLines)-1)...)
 		return m, waitLogLine(m.logGen, m.logCh)
 
 	case editFetchedMsg:
@@ -1599,6 +1614,54 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	// log viewer's own find box: plain text over loaded lines, with up/down
+	// stepping between matching lines while the box has focus
+	if m.focus == focusLogSearch && m.mode == modeLogs {
+		if isTypedText(msg) {
+			m.typeLogSearch(msg)
+			return nil
+		}
+		switch key {
+		case "up":
+			m.stepLogMatch(-1)
+			return nil
+		case "down":
+			m.stepLogMatch(1)
+			return nil
+		case "end":
+			m.logResume()
+			return nil
+		case "esc":
+			m.clearLogSearch()
+			return nil
+		case "enter":
+			m.focus = focusMain
+			return nil
+		case "backspace":
+			if rs := []rune(m.logSearch); len(rs) > 0 {
+				m.setLogSearch(string(rs[:len(rs)-1]))
+			}
+			return nil
+		case "tab":
+			m.focus = focusMain
+			return m.focusNext(1)
+		case "shift+tab":
+			m.focus = focusMain
+			return m.focusNext(-1)
+		}
+		// The same shortcuts keep working here as in the table's box.
+		if cmd, handled := m.globalShortcut(msg); handled {
+			if cmd == nil {
+				cmd = m.maybeLoadOlder()
+			}
+			return cmd
+		}
+		if p, ok := m.pluginForKey(key, false); ok {
+			return m.firePlugin(p)
+		}
+		return nil
+	}
+
 	// The repeats of an enter or right still held from the resource list only
 	// meant to get here, so they open nothing: the selected row, a namespace,
 	// a retry on the No cluster panel. A held left is checked in the list, not
@@ -1624,9 +1687,23 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// for the command prompt everywhere, so there is one consistent answer
 	// to "where does slash go".
 	// (The resource list is already type-to-filter and returns earlier, so
-	// this only ever concerns the main table.)
-	if key == "f" && m.focus == focusMain && m.mode == modeTable {
-		m.focus = focusMainSearch
+	// this only ever concerns the main table and the log viewer.)
+	if key == "f" && m.focus == focusMain {
+		switch m.mode {
+		case modeTable:
+			m.focus = focusMainSearch
+			return nil
+		case modeLogs:
+			m.openLogSearch()
+			return nil
+		}
+	}
+	if (key == "n" || key == "N") && m.mode == modeLogs && m.logSearch != "" {
+		if key == "n" {
+			m.stepLogMatch(1)
+		} else {
+			m.stepLogMatch(-1)
+		}
 		return nil
 	}
 
@@ -1637,7 +1714,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return m.openPrompt(key)
 	case "enter":
 		// Opening an item goes to the most useful view it has: logs for
-		// anything that produces them, otherwise describe.
+		// anything that produces them, otherwise describe. With the logs
+		// open already, it would only start them over and drop the search.
+		if m.mode == modeLogs {
+			return nil
+		}
 		return m.openSelected()
 	case "ctrl+p":
 		return m.openPalette()
@@ -1676,6 +1757,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.toast = map[bool]string{true: "zoomed", false: "restored"}[m.zoomed]
 	case "esc":
 		switch {
+		case m.mode == modeLogs && m.logSearch != "":
+			m.clearLogSearch() // first esc clears the find, second closes logs
 		case m.mode == modeText || m.mode == modeLogs || m.mode == modeContexts:
 			m.backToTable()
 		case m.zoomed:
@@ -1703,8 +1786,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "end", "G":
 		if m.mode == modeLogs {
 			// End is the canonical "resume following" gesture.
-			m.logScroll = 0
-			m.logFollow = true
+			m.logResume()
 			return nil
 		}
 		m.move(1 << 20)
@@ -1765,9 +1847,8 @@ func (m *Model) focusPaneAt(x, y int) {
 	if !ok || pane != focusMain {
 		return
 	}
-	// Don't yank focus out of the row-search box just because the table it
-	// filters was clicked; they're the same pane from the user's side.
-	if m.focus == focusMainSearch {
+	// Don't yank focus out of a search box when its pane is clicked.
+	if m.focus == focusMainSearch || m.focus == focusLogSearch {
 		return
 	}
 	m.focus = focusMain
@@ -2197,6 +2278,7 @@ func (m *Model) backToTable() {
 	m.logLoading = false
 	m.logCh = nil
 	m.logSession = nil
+	m.clearLogSearch()
 	m.viewGen++
 	m.busy = false
 	if m.logStop != nil {
@@ -3020,6 +3102,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			m.beginTextSel(pane, rect, msg.X, msg.Y)
 		}
 		return m.input.Focus()
+	}
+	if m.mode == modeLogs && zone.Get("logsearch").InBounds(msg) {
+		m.openLogSearch()
+		return nil
 	}
 	if zone.Get("tablesearch").InBounds(msg) {
 		if m.mode == modeTable {
