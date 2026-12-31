@@ -600,18 +600,29 @@ func (s *Store) pvcRows(ns string) []nsRow {
 func (s *Store) eventRows(ns string) []nsRow {
 	items, _ := s.eventLister(ns).List(labels.Everything())
 	sort.Slice(items, func(i, j int) bool {
-		return eventTime(items[i]).After(eventTime(items[j]))
+		a, b := items[i], items[j]
+		if at, bt := eventTime(a), eventTime(b); !at.Equal(bt) {
+			return at.After(bt)
+		}
+		// Event times are whole seconds, so ties are common, and the cache
+		// returns them in a new order each time. Without a fixed order the
+		// highlighted row changes under the cursor.
+		return a.Namespace+"/"+a.Name < b.Namespace+"/"+b.Name
 	})
 	if len(items) > 300 {
 		items = items[:300]
 	}
 	out := make([]nsRow, 0, len(items))
 	for _, e := range items {
-		obj := strings.ToLower(e.InvolvedObject.Kind) + "/" + e.InvolvedObject.Name
-		row := []string{e.Type, e.Reason, obj, e.Message, age(eventTime(e))}
+		row := []string{e.Type, e.Reason, eventObject(e), e.Message, age(eventTime(e))}
 		out = append(out, nsRow{e.Namespace, row})
 	}
 	return out
+}
+
+// eventObject is the OBJECT cell: the object the event is about, "pod/web-1".
+func eventObject(e *corev1.Event) string {
+	return strings.ToLower(e.InvolvedObject.Kind) + "/" + e.InvolvedObject.Name
 }
 
 func eventTime(e *corev1.Event) time.Time {

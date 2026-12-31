@@ -1,8 +1,14 @@
 package k8s
 
 import (
+	"bytes"
 	"fmt"
+	"text/tabwriter"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/kubectl/pkg/describe"
 )
@@ -61,6 +67,10 @@ func (s *Store) Describe(kind, ns, name string) (string, error) {
 		return s.genericDescribe(cr.gvr, cr.namespaced, cr.ns, name, cr.kind)
 	}
 
+	if kind == "events" {
+		return s.describeEventObject(ns, name)
+	}
+
 	if gk, ok := kindToGK[kind]; ok {
 		if d, ok := describe.DescriberFor(gk, s.c.RestConfig); ok {
 			ens := ""
@@ -80,6 +90,57 @@ func (s *Store) Describe(kind, ns, name string) (string, error) {
 		return "", err
 	}
 	return s.genericDescribe(gvr, namespaced, effectiveNS(ns), name, kind)
+}
+
+// describeEventObject describes the object an event is about. The UI names an
+// event by its OBJECT cell ("pod/web-1"), which all events of that object
+// share, so the cell identifies the object and not one Event.
+func (s *Store) describeEventObject(ns, cell string) (string, error) {
+	items, err := s.eventLister(ns).Events(effectiveNS(ns)).List(labels.Everything())
+	if err != nil {
+		return "", err
+	}
+	var about []corev1.Event
+	for _, e := range items {
+		if eventObject(e) == cell {
+			about = append(about, *e)
+		}
+	}
+	if len(about) == 0 {
+		return "", fmt.Errorf("no events about %s in namespace %s", cell, effectiveNS(ns))
+	}
+
+	// The object's namespace, not the event's: events about a Node are stored
+	// in "default".
+	ref := about[0].InvolvedObject
+	gk := ref.GroupVersionKind().GroupKind()
+	var out string
+	if d, ok := describe.DescriberFor(gk, s.c.RestConfig); ok {
+		out, err = d.Describe(ref.Namespace, ref.Name, describe.DescriberSettings{ShowEvents: true})
+	} else {
+		mapping, merr := s.c.Mapper.RESTMapping(gk)
+		if merr != nil {
+			return "", fmt.Errorf("resolve mapping for %s: %w", cell, merr)
+		}
+		namespaced := mapping.Scope.Name() == meta.RESTScopeNameNamespace
+		out, err = s.genericDescribe(mapping.Resource, namespaced, ref.Namespace, ref.Name, cell)
+	}
+	if apierrors.IsNotFound(err) {
+		return describeGoneObject(cell, about)
+	}
+	return out, err
+}
+
+// describeGoneObject shows what is left of an object that events outlived.
+func describeGoneObject(cell string, events []corev1.Event) (string, error) {
+	var buf bytes.Buffer
+	w := tabwriter.NewWriter(&buf, 0, 8, 2, ' ', 0)
+	_, _ = fmt.Fprintf(w, "%s no longer exists, only its events are left.\n\n", cell)
+	describe.DescribeEvents(&corev1.EventList{Items: events}, describe.NewPrefixWriter(w))
+	if err := w.Flush(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
 
 func (s *Store) genericDescribe(gvr schema.GroupVersionResource, namespaced bool, ns, name, label string) (string, error) {
