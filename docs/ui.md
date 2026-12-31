@@ -124,6 +124,14 @@ Two modes:
   and a bottom scroll bar (`n/total  %  hints`).
 - **Logs** — its own viewer; see below.
 
+The actions are for an object, not for a row number. While a log, describe,
+YAML, top or shell is open, that is the object it shows, whatever happens to
+the table behind it. In the table it is the highlighted one: the highlight
+stays on its object when rows come and go, and moves to the next row only when
+that object goes away. For a custom resource, the actions are then refused until
+you select one again. Events are the exception. New ones come in at the top, so
+there the highlight keeps its row number.
+
 `[ zoom ]` (or `z`) hides both side panes; `[ restore ]` / `z` / `esc` undoes.
 The choice is saved (`zoomed` in [config.md](config.md)), so a restart opens
 zoomed if you left it that way.
@@ -283,8 +291,9 @@ Neither pane keeps a search box on screen permanently:
 
 ## Actions pane (right)
 
-Header shows the current target (`po/name`). The pane lists **only actions
-that apply to the selected kind** — no dimmed rows. Risky actions (Drain,
+Header shows the current target (`po/name`): the object the open view shows,
+or else the highlighted one. The pane lists **only actions that apply to the
+selected kind** — no dimmed rows. Risky actions (Drain,
 Delete) sit below a rule and are drawn in the error color. With no cluster
 it lists nothing at all — see [No cluster](#no-cluster). While the
 [log viewer](#log-viewer) is open, its own keys come first: `↑` pause, or
@@ -303,7 +312,8 @@ Notable behavior:
 - **Edit** (`e`) fetches live YAML into a temp file, hands the terminal to
   `$EDITOR`, and applies the result on exit.
 - **Scale** (`c`) pre-fills the prompt with `:scale <current>` instead of
-  guessing a number.
+  guessing a number. It scales what was selected when you opened the prompt,
+  even if the table changes while you type.
 - Rows **light up under the pointer** and **flash** when clicked, so a click
   is acknowledged even when the action only produces a toast.
 - **Cordon** (`o`, nodes only) toggles `spec.unschedulable`; the label flips

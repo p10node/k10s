@@ -87,6 +87,11 @@ func (m *Model) firePlugin(item plugin.Named) tea.Cmd {
 		m.toast = "✗ read-only mode: external plugins are disabled"
 		return nil
 	}
+	if o, ok := m.target(); ok && m.curRow() == nil {
+		// Its $COL- values went with its row.
+		m.toast = "✗ " + m.curKind().Short + "/" + o.name + " is gone"
+		return nil
+	}
 	vars := m.pluginVars()
 	session := m.connGen
 	if item.Confirm {

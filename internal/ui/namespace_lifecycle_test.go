@@ -11,7 +11,7 @@ import (
 func TestNamespaceCommandInvalidatesPendingViews(t *testing.T) {
 	t.Run("describe", func(t *testing.T) {
 		m := newTestModel(t, mock.New(""))
-		pending := m.runFetch("namespace A", func() (string, error) { return "old namespace content", nil })
+		pending := m.runFetch(object{}, "namespace A", func() (string, error) { return "old namespace content", nil })
 		m.runCommand(":ns kube-system")
 		m.Update(pending())
 		if m.namespace != "kube-system" || m.mode != modeTable {
