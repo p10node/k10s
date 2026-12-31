@@ -18,7 +18,7 @@ func (m *Model) overlayPalette(root Block) Block {
 
 	w := clamp(m.w-16, 40, 88)
 	inner := w - 2
-	hits := m.paletteHits()
+	hits := m.drawnHits()
 
 	m.input.Width = inner - 4
 	body := []string{
@@ -27,7 +27,7 @@ func (m *Model) overlayPalette(root Block) Block {
 	}
 
 	const maxShown = 12
-	cur := clamp(m.palIdx, 0, maxi(0, len(hits)-1))
+	cur := m.palIdx
 	// Keep the highlighted entry on screen when the list is longer than the
 	// box: scroll the window rather than the selection.
 	top := 0
@@ -51,7 +51,7 @@ func (m *Model) overlayPalette(root Block) Block {
 			lead = " ▸ "
 		}
 		icon := "◆" // a kind
-		if h.row >= 0 {
+		if h.id != "" {
 			icon = "·" // an individual object
 		}
 		label := trunc(h.label, inner/2)
