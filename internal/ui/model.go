@@ -310,6 +310,10 @@ type Model struct {
 	sourceOwner *sourceLease
 	viewGen     int
 
+	// movedOn is whether a key or a click has come since a view was last
+	// asked for. See focusView.
+	movedOn bool
+
 	// Set when S resolved a shell: k10s quits and main.go runs it in the
 	// terminal (see ExitShell).
 	exitShell       tea.ExecCommand
@@ -984,6 +988,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toast = "✗ " + msg.err.Error()
 			return m, nil
 		}
+		if hold := m.holdView(msg.title, msg); hold != nil {
+			return m, hold
+		}
 		m.showText(msg.title, msg.body)
 		return m, nil
 
@@ -1046,14 +1053,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Not a failure — this kind simply has no logs. Show what it
 			// does have rather than an error the user can do nothing about.
 			m.toast = "no logs for " + msg.name + " — showing describe"
-			src := m.src
-			return m, m.runFetch("describe "+msg.name, func() (string, error) {
+			src, movedOn := m.src, m.movedOn
+			describe := m.runFetch("describe "+msg.name, func() (string, error) {
 				return src.Describe(msg.kind, msg.ns, msg.name)
 			})
+			m.movedOn = movedOn // the describe answers the same key as the log
+			return m, describe
 		}
 		if msg.err != nil {
 			m.toast = "✗ " + msg.err.Error()
 			return m, nil
+		}
+		if hold := m.holdView(msg.title, msg); hold != nil {
+			return m, hold
 		}
 		if m.logStop != nil {
 			m.logStop()
@@ -1061,7 +1073,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.logGen++
 		m.mode = modeLogs
-		m.focus = focusMain
+		m.focusView()
 		m.textTitle = msg.title
 		m.textLines = msg.lines
 		m.logKind, m.logNS, m.logName = msg.kind, msg.ns, msg.name
@@ -1338,6 +1350,7 @@ func (m *Model) switchContextCmd(name string) tea.Cmd {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	m.movedOn = true
 	key := msg.String()
 	if key != m.heldKey {
 		m.endHeldKey() // any other key ends a held one
@@ -2198,6 +2211,7 @@ func (m *Model) backToTable() {
 	m.logCh = nil
 	m.logSession = nil
 	m.viewGen++
+	m.movedOn = false
 	m.busy = false
 	if m.logStop != nil {
 		m.logStop()
@@ -2207,6 +2221,34 @@ func (m *Model) backToTable() {
 		m.closeShell("")
 	}
 	m.mode = modeTable
+}
+
+// focusView gives the keyboard to the view that has just opened. It opens
+// when the cluster answers, so if you have pressed or clicked anything since
+// asking for it, the focus stays where you put it: taken from the command box
+// or the resource list, the rest of a word would run as action keys.
+func (m *Model) focusView() {
+	if !m.movedOn {
+		m.focus = focusMain
+	}
+}
+
+// holdRetry is how soon a view that holdView put off is tried again.
+const holdRetry = 150 * time.Millisecond
+
+// holdView puts off a view while you type in the table's own search box: it
+// would take the table's place, and the box with it. The command it returns
+// brings msg back a moment later, to be put off again, opened once you have
+// left the box, or dropped if it is out of date by then. It returns nil when
+// the view can open now.
+func (m *Model) holdView(title string, msg tea.Msg) tea.Cmd {
+	if !m.movedOn || m.focus != focusMainSearch {
+		return nil
+	}
+	if strings.HasPrefix(m.toast, "… ") { // it still says the view is loading
+		m.toast = title + " is ready · enter or esc opens it"
+	}
+	return tea.Tick(holdRetry, func(time.Time) tea.Msg { return msg })
 }
 
 func (m *Model) fireAction(a Action) tea.Cmd {
@@ -2531,7 +2573,7 @@ func (m *Model) showText(title, body string) {
 	m.textTitle = title
 	m.textLines = strings.Split(body, "\n")
 	m.textTop = 0
-	m.focus = focusMain
+	m.focusView()
 	m.toast = title
 }
 
@@ -2902,6 +2944,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return nil
 	}
+	m.movedOn = true
 	m.clearTextSel()
 	// A click comes between key presses, so a key after it is a fresh press,
 	// even inside the held-key window: clicking a kind in another group and
